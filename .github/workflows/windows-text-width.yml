@@ -1,0 +1,83 @@
+name: Windows terminal cell widths
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Windows runner image
+        required: true
+        type: choice
+        options: [windows-2022, windows-2025]
+      with_wsl:
+        description: Also measure a real WSL guest on this runner
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - id: dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Compare the system console with Kite
+        run: python -B -X utf8 scripts/width-probe/probe.py --json > "$env:RUNNER_TEMP/kite-width-win32.json"
+      - name: Set up the WSL guest
+        id: guest
+        if: ${{ !cancelled() && inputs.with_wsl && steps.dependencies.outcome == 'success' }}
+        uses: Vampire/setup-wsl@887f39deb6c0976365e546926fe66f41b77d65ff # v6.1.0
+        with:
+          distribution: Ubuntu-24.04
+          wsl-version: '1'
+          set-as-default: 'true'
+          use-cache: 'false'
+      - name: Compare the WSL terminal with Kite
+        if: ${{ !cancelled() && steps.guest.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $distro = wsl.exe --exec printenv WSL_DISTRO_NAME
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($distro)) { throw 'WSL guest did not identify itself' }
+          python -B -X utf8 scripts/width-probe/probe.py --distro $distro.Trim() --json > "$env:RUNNER_TEMP/kite-width-wsl.json"
+      - name: Record console and guest evidence
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        shell: python
+        env:
+          WITH_WSL: ${{ toJSON(inputs.with_wsl) }}
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              writers = ("win32", "wsl") if os.environ["WITH_WSL"] == "true" else ("win32",)
+              for writer in writers:
+                  path = Path(os.environ["RUNNER_TEMP"]) / f"kite-width-{writer}.json"
+                  if not path.is_file() or not path.stat().st_size:
+                      print(f"### {writer}\n\nProbe incomplete.\n", file=summary)
+                      continue
+                  report = json.loads(path.read_bytes())
+                  print(f"::group::{writer} full probe JSON\n{json.dumps(report, indent=1)}\n::endgroup::")
+                  cases = report["cases"]
+                  passed = sum(case["match"] for case in cases)
+                  print(f"### {writer} ({passed}/{len(cases)} match)\n", file=summary)
+                  print(f"```text\nWindows {report['os']} {report['architecture']} | xterm {report['xterm']} {report['provider']}", file=summary)
+                  for binary in report["binaries"]:
+                      print(f"{binary['path']} {binary['version']} SHA256={binary['sha256']}", file=summary)
+                  for case in cases:
+                      guest = case["guest"]
+                      identity = f" {guest['distro']} {guest['kernel']} wsl.exe PID={guest['pid']} TTY stdin/stdout" if guest else ""
+                      status = "MATCH" if case["match"] else "DIFF"
+                      print(f"{status} {case['name']} nonce={case['nonce']} host PID={case['native']['host']['pid']}{identity}", file=summary)
+                  print("```\n", file=summary)

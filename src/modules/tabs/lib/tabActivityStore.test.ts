@@ -18,6 +18,7 @@ describe("tabActivityStore", () => {
     useTabActivityStore.setState({
       activeTabs: new Set<number>(),
       leafStates: new Map<number, LeafCommandState>(),
+      leafProgress: new Map(),
     });
   });
 
@@ -97,6 +98,21 @@ describe("tabActivityStore", () => {
     state().clear(3);
 
     expect([...state().activeTabs]).toEqual([]);
+    expect(state().leafStates.get(7)?.state).toBe("working");
+  });
+
+  it("tracks progress per leaf without disturbing command badges", () => {
+    state().setLeafWorking(7, "cargo build");
+    state().setLeafProgress(7, { state: "normal", percent: 42 });
+    state().setLeafProgress(8, { state: "indeterminate", percent: null });
+    const progress = state().leafProgress;
+
+    state().setLeafProgress(7, { state: "normal", percent: 42 });
+    expect(state().leafProgress).toBe(progress);
+
+    state().setLeafProgress(7, null);
+    expect(state().leafProgress.has(7)).toBe(false);
+    expect(state().leafProgress.get(8)?.state).toBe("indeterminate");
     expect(state().leafStates.get(7)?.state).toBe("working");
   });
 

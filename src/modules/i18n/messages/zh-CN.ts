@@ -18,6 +18,12 @@ export const zhCN = {
       newTab: "新建标签",
       color: "颜色",
       colorNone: "无颜色",
+      progress: {
+        normal: "正在进行",
+        error: "进度出错",
+        paused: "进度已暂停",
+        indeterminate: "正在进行，进度未知",
+      },
       colorNames: {
         red: "红色",
         orange: "橙色",
@@ -56,8 +62,7 @@ export const zhCN = {
       largeTitle: "粘贴大量内容？",
       multiLineDescription: (lines: number, chars: number) =>
         `即将向终端粘贴 ${lines} 行、共 ${chars} 个字符。`,
-      largeDescription: (chars: number) =>
-        `即将向终端粘贴 ${chars} 个字符。`,
+      largeDescription: (chars: number) => `即将向终端粘贴 ${chars} 个字符。`,
       confirm: "仍要粘贴",
     },
     notifications: {
@@ -68,7 +73,7 @@ export const zhCN = {
     },
     commandPalette: {
       title: "命令面板",
-      description: "运行命令或切换主题。",
+      description: "运行应用命令、管理工作区模板或查看终端记录。",
       placeholders: {
         themes: "搜索主题...",
         shells: "搜索 Shell...",
@@ -96,6 +101,22 @@ export const zhCN = {
           title: "新建窗口",
           keywords: ["窗口", "新窗口", "多窗口"],
         },
+        saveWorkspace: {
+          title: "保存工作区模板",
+          keywords: ["保存布局", "工作区", "模板", "workspace", "save"],
+        },
+        openWorkspace: {
+          title: "打开工作区模板",
+          keywords: ["打开布局", "工作区", "模板", "workspace", "open"],
+        },
+        recentCommands: {
+          title: "最近命令",
+          keywords: ["命令历史", "历史记录", "失败", "history"],
+        },
+        backgroundTasks: {
+          title: "后台任务",
+          keywords: ["后台", "任务", "通知", "background", "tasks"],
+        },
         newTerminal: {
           title: "新建终端",
           keywords: ["shell", "终端", "新建标签"],
@@ -103,6 +124,10 @@ export const zhCN = {
         closeTabOrPane: {
           title: "关闭标签或窗格",
           keywords: ["关闭", "移除", "窗格"],
+        },
+        reopenClosedTab: {
+          title: "重新打开关闭的标签",
+          keywords: ["恢复标签", "撤销关闭", "最近关闭", "reopen"],
         },
         splitPaneRight: {
           title: "向右拆分窗格",
@@ -130,6 +155,7 @@ export const zhCN = {
         paneLimit: "窗格已达上限",
         lastTab: "最后一个标签",
         singlePane: "只有一个窗格",
+        noClosedTab: "没有已关闭的标签",
       },
       headings: {
         themes: "主题",
@@ -139,6 +165,39 @@ export const zhCN = {
         noThemes: "没有主题",
         noShells: "没有可用的 Shell",
         noCommandsFound: "没有找到命令。输入关键词继续筛选。",
+      },
+      workspace: {
+        name: "模板名称",
+        save: "保存模板",
+        update: "更新模板",
+        existingName: "已有同名模板，提交后将更新该模板。",
+        saving: "正在保存…",
+        loading: "正在读取工作区模板…",
+        loadFailed: "无法读取工作区模板。",
+        saveFailed: "无法保存工作区模板。",
+        openFailed: "无法打开工作区模板。",
+        retry: "重试",
+        search: "搜索工作区模板",
+        empty: "还没有保存的工作区模板。",
+        noMatches: "没有找到匹配的工作区模板。",
+        tooManyTabs: "工作区模板最多支持 20 个标签。",
+      },
+      tasks: {
+        search: "搜索命令、工作目录或标签",
+        failuresOnly: "仅失败",
+        noRecentCommands: "还没有命令记录。",
+        noMatchingCommands: "没有符合筛选条件的命令。",
+        noBackgroundTasks: "还没有后台任务记录。",
+        commandMissing: "命令未记录",
+        notification: "终端通知",
+        paneClosed: "窗格已关闭",
+        jumpToPane: "跳转到窗格",
+        cwd: (path: string) => `工作目录 ${path}`,
+        duration: (value: string) => `耗时 ${value}`,
+        exitCode: (code: number | string) => `退出码 ${code}`,
+        milliseconds: (value: number) => `${value} 毫秒`,
+        seconds: (value: number) => `${value} 秒`,
+        unknown: "未知",
       },
       back: "返回",
     },
@@ -254,6 +313,7 @@ export const zhCN = {
         "window.new": "新建窗口",
         "tab.new": "新建标签",
         "tab.close": "关闭标签或窗格",
+        "tab.reopenClosed": "重新打开关闭的标签",
         "pane.splitRight": "向右拆分窗格",
         "pane.splitDown": "向下拆分窗格",
         "pane.focusNext": "聚焦下一个窗格",

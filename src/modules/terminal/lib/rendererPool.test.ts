@@ -1,7 +1,8 @@
+import { Terminal } from "@xterm/xterm";
 import { describe, expect, it, vi } from "vitest";
 import {
   applyCursorPreferences,
-  clearXtermCursorStyleOverride,
+  serializeCursorModes,
   type Slot,
   writeToSlot,
 } from "./rendererPool";
@@ -86,14 +87,21 @@ describe("writeToSlot synchronized output", () => {
   });
 });
 
-describe("overlay cursor ownership", () => {
-  it("clears TUI cursor style overrides before Kite takes over rendering", () => {
-    const modes = { cursorStyle: "block", cursorBlink: true };
-    const term = { _core: { coreService: { decPrivateModes: modes } } };
-
-    clearXtermCursorStyleOverride(term as never);
-
-    expect(modes.cursorStyle).toBeUndefined();
-    expect(modes.cursorBlink).toBeUndefined();
+describe("cursor snapshot", () => {
+  it("restores hidden and application-selected cursors across a cold bind", async () => {
+    const term = new Terminal({ allowProposedApi: true });
+    const write = (data: string) =>
+      new Promise<void>((done) => term.write(data, done));
+    try {
+      await write("\x1b[?25l\x1b[4 q");
+      const hidden = serializeCursorModes(term);
+      expect(hidden).toBe("\x1b[?25l\x1b[4 q");
+      await write("\x1b[?25h\x1b[3 q");
+      expect(serializeCursorModes(term)).toBe("\x1b[?25h\x1b[3 q");
+      await write(hidden);
+      expect(serializeCursorModes(term)).toBe(hidden);
+    } finally {
+      term.dispose();
+    }
   });
 });

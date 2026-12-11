@@ -41,6 +41,20 @@ jobs:
       - name: Build frontend
         run: pnpm build
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install browser test tools
+        timeout-minutes: 10
+        run: |
+          python -m pip install playwright==1.62.0
+          python -m playwright install --with-deps --only-shell chromium
+
+      - name: Production terminal browser regressions
+        timeout-minutes: 3
+        run: python -B scripts/browser/test_terminal.py
+
       - name: Size budget
         run: pnpm size
 

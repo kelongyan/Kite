@@ -1,0 +1,647 @@
+--a1|#44cfff
+--a2|#3b6cff
+--accent-fill|light-dark(#2f63f0, #2a5fe0)
+--accent-ink|light-dark(#2448c4, #9dbcff)
+--accent|light-dark(#3d6fff, #5a8cff)
+--an-css|light-dark(#a33ea1, #c58af9)
+--an-c|var(--an-css)
+--an-c|var(--an-transition)
+--an-c|var(--an-waapi)
+--an-gutter-l|12px
+--an-gutter-r|16px
+--an-transition|var(--accent)
+--an-waapi|light-dark(#b25e00, #f0a35e)
+--an-who|216px
+--ansi0|light-dark(#1f2126, #50525a)
+--ansi10|light-dark(#2fae74, #6fe3b0)
+--ansi11|light-dark(#c98a0b, #ffd27a)
+--ansi12|light-dark(#3d6fff, #8fb6ff)
+--ansi13|light-dark(#a86af4, #d2b3ff)
+--ansi14|light-dark(#16a3c4, #7fdcf0)
+--ansi15|light-dark(#9ea1a8, #f7f7f8)
+--ansi1|light-dark(#cf3a3f, #ff6166)
+--ansi2|light-dark(#1d8a5a, #3ecf8e)
+--ansi3|light-dark(#a86a00, #f5b13d)
+--ansi4|light-dark(#2f5fe0, #5b8dff)
+--ansi5|light-dark(#8a4fd8, #b98cff)
+--ansi6|light-dark(#0f7f93, #35c7e6)
+--ansi7|light-dark(#6f727b, #c9cad0)
+--ansi8|light-dark(#80838c, #7a7c85)
+--ansi9|light-dark(#e5484d, #ff8a8e)
+--ask-line|18px
+--ask-line|20px
+--ask-mark|14px
+--ask-mark|16px
+--ask-row-y|5px
+--ask-row-y|8px
+--ask-t|0px
+--ask-t|12px
+--ask-t|16px
+--ask-t|6px
+--ask-x|0px
+--ask-x|10px
+--ask-x|8px
+--bad-fill|light-dark(#bf3038, #b52c35)
+--bad|light-dark(#e5484d, #ff6166)
+--bd-card|light-dark(var(--tv-bg), color-mix(in srgb, var(--t1) 6%, transparent))
+--bd-lane|light-dark(
+--bd-ring|light-dark(var(--l2), var(--l1))
+--bd-shadow|0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.28))
+--bd-w|272px
+--bg|#0d1117
+--bg|#fff
+--canvas-accent|var(--accent)
+--card|light-dark(#ffffff, #161619)
+--cb-bottom|70px
+--cb-in|light-dark(
+--cb-measure|86%
+--cb-measure|min(76%, 560px)
+--cb-out|light-dark(#007aff, #0a84ff)
+--cb-top|100px
+--cb-top|14px
+--cc|var(--live)
+--cc|var(--sf-bad)
+--cc|var(--sf-muted)
+--cc|var(--sf-ok)
+--cell|10px
+--cell|11px
+--cell|13px
+--cell|7px
+--cell|8px
+--chart-c|var(--accent)
+--chip-bg|light-dark(rgba(27, 28, 48, 0.055), rgba(255, 255, 255, 0.07))
+--chip-bg|rgb(from var(--ink) r g b/5.5%)
+--cn-box|light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.02))
+--cn-fs|10px
+--cn-fs|12px
+--cn-fs|var(--sf-fs)
+--cn-gap|calc(0.75 * var(--sf-lh, 17px))
+--cn-gut|calc(3 * var(--sf-cw, 7.2px))
+--cn-head|var(--omp-mdHeading, var(--t1))
+--cn-lead|repeating-linear-gradient(90deg, var(--l3) 0 1px, transparent 1px 5px)
+--cn-pane|var(--tn-pop, light-dark(#fcfcfa, #232327))
+--cn-quote|light-dark(#9a6b12, #e0c48a)
+--cn-sel|linear-gradient(90deg, rgb(from var(--accent) r g b/7%), transparent 70%)
+--cn-strip|light-dark(rgba(0, 0, 0, 0.03), rgba(0, 0, 0, 0.25))
+--code-bg|light-dark(#f8f8f6, #0c0c0d)
+--code|#161b22
+--code|#f6f8fa
+--cv-base|light-dark(#f7f7f5, #0f0f12)
+--cv-glass-shadow|0 0 0 1px var(--l2), 0 16px 40px -18px rgba(0, 0, 0, 0.35),
+--cv-glow|none
+--cv-mini-edge|var(--t3)
+--cv-mini-pick|var(--accent)
+--cv-mini-shape|var(--l4)
+--cv-mini-view|var(--l2)
+--cv-pal-band|light-dark(#262628, #36363b)
+--cv-pal-rim|light-dark(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.11))
+--cy-level|0
+--dc-ink|light-dark(#7a5300, #f5c56a)
+--dc-ink|light-dark(#c1272d, #ff8a8f)
+--dim|light-dark(rgba(244, 244, 241, 0.5), rgba(0, 0, 0, 0.55))
+--dk|14px
+--dk|16px
+--dk|18px
+--dk|20px
+--dk|22px
+--dk|26px
+--dk|27px
+--dk|28px
+--dk|30px
+--dk|32px
+--dk|36px
+--dt-attr|light-dark(#994500, #9bbbdc)
+--dt-code|11.5px
+--dt-hover|var(--l1)
+--dt-num|light-dark(#1c00cf, #9980ff)
+--dt-prop|light-dark(#c80000, #5db0d7)
+--dt-row|20px
+--dt-sel-bar|var(--accent)
+--dt-sel-bg|rgb(from var(--accent) r g b/12%)
+--dt-str|light-dark(#c41a16, #f28b54)
+--dt-tag|light-dark(#881280, #5db0d7)
+--dt-value|light-dark(#1a1aa6, #f29766)
+--ease|cubic-bezier(0.2, 0.7, 0.2, 1)
+--ed-bad|var(--bad)
+--ed-bracket|var(--l3)
+--ed-caret|var(--accent)
+--ed-copied|light-dark(rgb(from var(--accent) r g b/22%), rgb(from var(--accent) r g b/30%))
+--ed-diag-error|var(--bad)
+--ed-diag-info|var(--accent)
+--ed-diag-warn|var(--warn)
+--ed-dim|var(--t4)
+--ed-drop|var(--ed-fg)
+--ed-fg|var(--tv-fg, var(--t1))
+--ed-flash|var(--l2)
+--ed-fold-bg|var(--l2)
+--ed-fold|color-mix(in srgb, var(--ed-fg) 48%, var(--tv-bg, var(--card)))
+--ed-fs|12px
+--ed-fs|var(--nb-fs)
+--ed-ghost|var(--t3)
+--ed-git-add-bg|color-mix(in srgb, var(--ed-git-add) 8%, transparent)
+--ed-git-add|var(--ok)
+--ed-git-del-bg|color-mix(in srgb, var(--ed-git-del) 7%, transparent)
+--ed-git-del-word|color-mix(in srgb, var(--ed-git-del) 22%, transparent)
+--ed-git-del|var(--bad)
+--ed-git-mod-bg|color-mix(in srgb, var(--ed-git-mod) 8%, transparent)
+--ed-git-mod-word|color-mix(in srgb, var(--ed-git-mod) 26%, transparent)
+--ed-git-mod|var(--warn)
+--ed-guide|var(--l1)
+--ed-hit|var(--tv-m2, rgb(from var(--accent) r g b/26%))
+--ed-line|var(--l1)
+--ed-link|var(--accent)
+--ed-mark|var(--tv-m1, rgba(245, 177, 61, 0.42))
+--ed-num-cur|color-mix(in srgb, var(--ed-fg) 66%, var(--tv-bg, var(--card)))
+--ed-num|color-mix(in srgb, var(--ed-fg) 30%, var(--tv-bg, var(--card)))
+--ed-occur-tick|light-dark(rgb(from var(--accent) r g b/70%), rgb(from var(--accent) r g b/80%))
+--ed-occur|light-dark(rgb(from var(--ed-fg) r g b/10%), rgb(from var(--ed-fg) r g b/14%))
+--ed-sel|var(--tv-sel, rgb(from var(--accent) r g b/20%))
+--ed-thumb|light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.3))
+--ed-tick|rgba(245, 177, 61, 0.9)
+--err|#2d1214
+--err|#fff0f0
+--fg|#1f2328
+--fg|#e6edf3
+--fig-accent|var(--accent)
+--fig-accent|var(--omp-accent, var(--sf-c-accent))
+--fig-border|var(--l3)
+--fig-border|var(--omp-borderMuted, var(--l3))
+--fig-c1|var(--omp-syntaxKeyword, var(--tk-keyword))
+--fig-c1|var(--tk-keyword)
+--fig-c2|var(--omp-syntaxString, var(--tk-string))
+--fig-c2|var(--tk-string)
+--fig-c3|var(--omp-syntaxFunction, var(--tk-function))
+--fig-c3|var(--tk-function)
+--fig-c4|var(--omp-syntaxType, var(--tk-type))
+--fig-c4|var(--tk-type)
+--fig-c5|var(--omp-syntaxNumber, var(--tk-number))
+--fig-c5|var(--tk-number)
+--fig-c6|var(--omp-syntaxVariable, var(--tk-variable))
+--fig-c6|var(--tk-variable)
+--fig-error|var(--bad)
+--fig-error|var(--omp-error, var(--sf-c-error))
+--fig-fg|var(--omp-text, var(--tv-fg, var(--t1)))
+--fig-fg|var(--t1)
+--fig-muted|var(--omp-muted, var(--sf-c-muted))
+--fig-muted|var(--t3)
+--fig-success|var(--ok)
+--fig-success|var(--omp-success, var(--sf-c-success))
+--fig-surface|var(--raise)
+--fig-surface|var(--sf-sel, var(--raise))
+--fig-warning|var(--omp-warning, var(--sf-c-warning))
+--fig-warning|var(--warn)
+--fire-hi|#ffc24a
+--fire|color-mix(in srgb, var(--omp-thinkingMax, var(--bad)) 45%, #ff5a1f)
+--fl-0|light-dark(oklch(0.87 0.07 250), oklch(0.43 0.09 250))
+--fl-1|light-dark(oklch(0.88 0.07 200), oklch(0.44 0.08 200))
+--fl-2|light-dark(oklch(0.88 0.08 160), oklch(0.44 0.08 160))
+--fl-3|light-dark(oklch(0.89 0.09 125), oklch(0.45 0.09 125))
+--fl-4|light-dark(oklch(0.9 0.09 95), oklch(0.47 0.09 90))
+--fl-5|light-dark(oklch(0.87 0.07 300), oklch(0.43 0.09 300))
+--fl-6|light-dark(oklch(0.88 0.07 345), oklch(0.44 0.09 345))
+--fl-7|light-dark(oklch(0.88 0.06 275), oklch(0.42 0.08 275))
+--fl-app|light-dark(oklch(0.82 0.13 55), oklch(0.56 0.14 50))
+--fl-idle|light-dark(oklch(0.92 0.004 260), oklch(0.3 0.004 260))
+--fl-ink|light-dark(#1d1d1f, rgb(255 255 255 / 92%))
+--fl-ring|light-dark(rgb(0 0 0 / 45%), rgb(255 255 255 / 60%))
+--fl-sel|var(--accent)
+--fl-thread|light-dark(oklch(0.94 0.006 260), oklch(0.26 0.006 260))
+--fm-lbl|112px
+--fm-lbl|116px
+--fm-lbl|84px
+--fog|light-dark(#f3f4f7, #0f0f12)
+--ft-tl|calc(110px + var(--ft-pb, 0) * 33px)
+--ft-tl|calc(143px + var(--ft-pb, 0) * 33px)
+--ft-tl|calc(44px + var(--ft-pb, 0) * 33px)
+--gap|2px
+--gap|3px
+--glass-hi|light-dark(#fff, rgba(255, 255, 255, 0.05))
+--gr-bg|var(--card)
+--gr-head|var(--tbl-head)
+--grad-ink|#05070b
+--grad|linear-gradient(135deg, var(--a1), var(--a2))
+--grid-dot|light-dark(rgba(40, 50, 90, 0.1), rgba(255, 255, 255, 0.065))
+--hand|'Excalifont', 'Bradley Hand', 'Segoe Print', cursive
+--he-lh|22px
+--he-x|20px
+--hi-x|12px
+--hi-x|18px
+--hi-x|20px
+--hi-x|calc(2 * var(--sf-cw))
+--ink-pen-fill|light-dark(#b43f1e, #a9391b)
+--ink-pen|light-dark(#e8552d, #ff7040)
+--ink2|light-dark(rgba(27, 28, 32, 0.66), rgba(237, 237, 237, 0.7))
+--ink2|rgb(from var(--ink) r g b/66%)
+--ink3|light-dark(rgba(27, 28, 32, 0.44), rgba(237, 237, 237, 0.42))
+--ink3|rgb(from var(--ink) r g b/44%)
+--ink4|light-dark(rgba(27, 28, 32, 0.14), rgba(237, 237, 237, 0.14))
+--ink4|rgb(from var(--ink) r g b/14%)
+--ink|light-dark(#1b1c20, #ededed)
+--kg-lanes|60px
+--kg-min|980px
+--kg-msg|420px
+--kg-refs|180px
+--l1|light-dark(rgba(0, 0, 0, 0.35), rgba(255, 255, 255, 0.3)) !important
+--l1|light-dark(rgba(24, 26, 44, 0.06), rgba(255, 255, 255, 0.07))
+--l1|rgb(from var(--ink) r g b/6%)
+--l2|light-dark(rgba(0, 0, 0, 0.45), rgba(255, 255, 255, 0.4)) !important
+--l2|light-dark(rgba(24, 26, 44, 0.09), rgba(255, 255, 255, 0.1))
+--l2|rgb(from var(--ink) r g b/9%)
+--l3|light-dark(rgba(0, 0, 0, 0.6), rgba(255, 255, 255, 0.55)) !important
+--l3|light-dark(rgba(24, 26, 44, 0.14), rgba(255, 255, 255, 0.15))
+--l3|rgb(from var(--ink) r g b/14%)
+--l4|light-dark(rgba(24, 26, 44, 0.22), rgba(255, 255, 255, 0.24))
+--l4|rgb(from var(--ink) r g b/22%)
+--lane-0|light-dark(#3d6fff, #5b8dff)
+--lane-1|light-dark(#a86af4, #b98cff)
+--lane-2|light-dark(#2fae74, #3ecf8e)
+--lane-3|light-dark(#e8552d, #ff7a4d)
+--lane-4|light-dark(#16a3c4, #35c7e6)
+--lane-5|light-dark(#d98a0b, #f5b13d)
+--lane-6|light-dark(#e0457b, #ff6b9e)
+--lane-7|light-dark(#5b8c2a, #8fcf4f)
+--lane-8|light-dark(#7c5cff, #9d86ff)
+--lane-9|light-dark(#b0703a, #d99a62)
+--lc|var(--lane-0)
+--lc|var(--lane-1)
+--lc|var(--lane-2)
+--lc|var(--lane-3)
+--lc|var(--lane-4)
+--lc|var(--lane-5)
+--lc|var(--lane-6)
+--lc|var(--lane-7)
+--lc|var(--lane-8)
+--lc|var(--lane-9)
+--line|#30363d
+--line|#d0d7de
+--live-fill|light-dark(#7540bd, #6d37b5)
+--live|#a86af4
+--login-field-x|10px
+--login-field-x|14px
+--login-field-x|var(--sf-cw)
+--login-hang|calc(var(--login-field-x) + 24px)
+--lyr-line|light-dark(rgba(0, 0, 0, 0.3), rgba(255, 255, 255, 0.32))
+--lyr-sel|var(--accent)
+--lyr-vp|light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.04))
+--m3d-base|light-dark(#8a8f99, #c9cbd1)
+--mde-caret|var(--accent)
+--mde-sel-blur|light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/16%))
+--mde-sel|light-dark(rgb(from var(--accent) r g b/20%), rgb(from var(--accent) r g b/32%))
+--mk-c|var(--t3)
+--mk-c|var(--tc)
+--mk|oklch(from var(--tc) l min(c, 0.06) h)
+--mk|var(--tc)
+--modal-bg|var(--pop-bg)
+--modal-bg|var(--tn-pop)
+--modal-dim-filter|blur(3px)
+--modal-dim-filter|none
+--modal-dim|light-dark(rgb(from var(--tn-page) r g b/20%), rgb(0 0 0/30%))
+--modal-dim|var(--dim)
+--modal-filter|blur(14px) saturate(170%) brightness(0.82)
+--modal-filter|blur(14px) saturate(200%) brightness(1.02)
+--modal-filter|blur(32px) saturate(190%)
+--modal-filter|none
+--mono|'Ioskeley Mono Term', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace
+--mt|oklch(from var(--ok) l c calc(h + (1 - var(--sf-meter, 0)) * 110))
+--mt|var(--accent)
+--mt|var(--bad)
+--mt|var(--sf-info)
+--mt|var(--t2)
+--mt|var(--t3)
+--mt|var(--tc)
+--mt|var(--warn)
+--muted|#6e7781
+--muted|#8b949e
+--nb-code-x|10px
+--nb-fs|13px
+--nb-prompt|76px
+--nbo-bg|var(--panel)
+--nbo-bg|var(--pop-bg)
+--nbo-lh|18px
+--ok-fill|light-dark(#167a4d, #137348)
+--ok|light-dark(#2fae74, #3ecf8e)
+--out|cubic-bezier(0.16, 1, 0.3, 1)
+--ov-end|0px
+--ov-end|14px
+--ov-end|16px
+--ov-end|18px
+--ov-face|rgb(from var(--pop-bg) r g b / 100%)
+--ov-face|transparent
+--ov-face|var(--cn-pane)
+--ov-face|var(--sp-panel)
+--ov-face|var(--tv-bg, var(--panel))
+--ov-frost|blur(14px)
+--ov-frost|none
+--ov-r|10px
+--ov-r|16px
+--ov-r|20px
+--ov-r|6px
+--ov-start|0px
+--ov-start|calc(3 * var(--sf-cw))
+--ov-x|0px
+--ov-x|16px
+--ov-x|18px
+--ov-x|20px
+--ov-y|0px
+--ov-y|12px
+--ov-y|14px
+--ov-y|16px
+--page|light-dark(#efefec, #08080a)
+--page|light-dark(#efefec, #08080a) !important
+--page|light-dark(rgba(239, 239, 236, 0.62), rgba(12, 12, 14, 0.38))
+--page|rgb(from var(--tn-page) r g b/var(--tn-page-a))
+--page|rgb(from var(--tn-page) r g b/var(--tn-page-a)) !important
+--page|var(--tn-page)
+--panel|light-dark(#fbfbfa, #0f0f12)
+--panel|light-dark(#fbfbfa, #0f0f12) !important
+--panel|light-dark(rgba(251, 251, 250, 0.8), rgba(0, 0, 0, 0.6))
+--panel|rgb(from var(--tv-bg) r g b/var(--tn-panel-a))
+--panel|rgb(from var(--tv-bg) r g b/var(--tn-panel-a)) !important
+--panel|var(--tv-bg)
+--pb-tone|var(--accent)
+--pb-tone|var(--bad)
+--pb-tone|var(--ok)
+--pb-tone|var(--t3)
+--pb-tone|var(--t4)
+--pb-tone|var(--warn)
+--perf-budget|light-dark(rgba(0, 0, 0, 0.32), rgba(255, 255, 255, 0.34))
+--perf-gpu|light-dark(#12a594, #0bd8b6)
+--perf-input|light-dark(#e5484d, #ff6369)
+--perf-layout|light-dark(#6e56cf, #9e8cfc)
+--perf-line|var(--perf-input)
+--perf-line|var(--perf-layout)
+--perf-line|var(--perf-paint)
+--perf-line|var(--perf-render)
+--perf-line|var(--perf-style)
+--perf-line|var(--perf-tick)
+--perf-paint|light-dark(#30a46c, #3dd68c)
+--perf-render|light-dark(#0090ff, #52a9ff)
+--perf-style|light-dark(#8e4ec6, #bf7af0)
+--perf-tick|light-dark(#f5a524, #ffb224)
+--ph-dw|min(320px, 84vw)
+--ph-keys|80px
+--ph-top|44px
+--ph-top|52px
+--pip-head-min|0px
+--pip-head-min|28px
+--pip-head-top|30px
+--pip-head-top|32px
+--pip-head-top|38px
+--pip-inset|10px
+--pip-inset|12px
+--pip-lean|6deg
+--pip-r|11px
+--pip-r|12px
+--pip-tilt-x|3.5deg
+--pip-tilt-y|9deg
+--pk-badge|rgb(255 255 255/92%)
+--pk-badge|var(--t2)
+--pk-dim|0%
+--pk-dim|42%
+--pk-dim|8%
+--pk-dot|rgb(255 255 255/85%)
+--pk-dot|var(--t4)
+--pk-drop|light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.6))
+--pk-drop|light-dark(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.8))
+--pk-edge|rgb(255 255 255/0%)
+--pk-edge|rgb(255 255 255/9%)
+--pk-ink|rgb(255 255 255/94%)
+--pk-ink|var(--t1)
+--pk-lift|rgb(0 0 0/0%)
+--pk-lift|rgb(0 0 0/35%)
+--pk-meta|rgb(255 255 255/64%)
+--pk-meta|var(--t3)
+--pk-paper|light-dark(
+--pk-paper|var(--tn-pop, var(--card))
+--pk-rim|color-mix(in oklab, var(--pk-paper), black 25%)
+--pk-rim|var(--l2)
+--pk-ring|color-mix(in oklab, var(--pk-paper), white 45%)
+--pk-ring|light-dark(
+--pk-rule|rgb(255 255 255/22%)
+--pk-rule|var(--l3)
+--pop-bg|light-dark(#fff, #232327) !important
+--pop-bg|light-dark(rgb(from var(--tn-pop) r g b/84%), rgb(from var(--tn-pop) r g b/98%))
+--pop-bg|light-dark(rgba(255, 255, 255, 0.82), rgba(35, 35, 39, 0.98))
+--pop-bg|var(--tn-pop)
+--r-card|12px
+--r-card|6px
+--r-chip|6px
+--r-ctl|8px
+--r-panel|16px
+--rail|light-dark(rgb(96, 120, 178), rgb(110, 150, 255))
+--raise|light-dark(#f4f4f2, #1d1d21)
+--rd-measure|880px
+--run-px|0px
+--run-px|14px
+--run-py|0px
+--run-py|10px
+--run-ring|var(--l1)
+--run-r|10px
+--run-r|12px
+--sans|'Geist', -apple-system, 'SF Pro Text', system-ui, sans-serif
+--sc-side|min(calc(100vw - 16px), 440px)
+--sf-bad|var(--bad)
+--sf-block-gap|16px
+--sf-c-accent|var(--omp-accent, var(--accent-ink))
+--sf-c-code|var(--omp-mdCode, currentColor)
+--sf-c-del|var(--omp-toolDiffRemoved, var(--omp-error, var(--t3)))
+--sf-c-dim|var(--omp-dim, var(--t4))
+--sf-c-error|var(--omp-error, var(--bad))
+--sf-c-info|var(--omp-syntaxType, var(--sf-info))
+--sf-c-ins|var(--omp-toolDiffAdded, var(--omp-success, var(--ok)))
+--sf-c-key|var(--t2)
+--sf-c-link|var(--omp-mdLink, var(--omp-accent, var(--accent)))
+--sf-c-muted|var(--omp-muted, var(--t3))
+--sf-c-num|var(--omp-syntaxNumber, light-dark(#b25e00, #f5b54a))
+--sf-c-path|var(--omp-statusLinePath, var(--omp-mdLinkUrl, var(--t1)))
+--sf-c-success|var(--omp-success, var(--ok))
+--sf-c-warning|var(--omp-warning, var(--warn))
+--sf-card-bg|light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.028))
+--sf-chip|var(--sf-c-accent)
+--sf-chip|var(--sf-c-error)
+--sf-chip|var(--sf-c-info)
+--sf-chip|var(--sf-c-muted)
+--sf-chip|var(--sf-c-success)
+--sf-chip|var(--sf-c-warning)
+--sf-exit|0s
+--sf-exit|0s !important
+--sf-exit|100ms
+--sf-exit|110ms
+--sf-fs|12px
+--sf-glide-in|0s
+--sf-glide-in|0s !important
+--sf-glide-in|300ms
+--sf-glide-out|0s
+--sf-glide-out|0s !important
+--sf-glide-out|200ms
+--sf-hud-clear|32px
+--sf-hud-clear|calc(var(--sf-lh) + 14px)
+--sf-info|light-dark(#0e89a8, #35c7e6)
+--sf-inner-gap|8px
+--sf-lh|20px
+--sf-lh|22px
+--sf-lh|24px
+--sf-lh|var(--he-lh)
+--sf-mt-gap|0px
+--sf-muted|light-dark(#64666e, #939393)
+--sf-neutral|light-dark(#181a2c, #fff)
+--sf-neutral|var(--ink)
+--sf-ok|var(--ok)
+--sf-row|24px
+--sf-row|30px
+--sf-row|32px
+--sf-row|38px
+--sf-row|50px
+--sf-row|calc(2 * var(--sf-lh) + 10px)
+--sf-row|calc(var(--sf-lh) + 6px)
+--sf-run-a|0.04
+--sf-run-a|0.05
+--sf-shade|light-dark(
+--sf-spindle|still
+--sf-swap|0s
+--sf-swap|0s !important
+--sf-swap|100ms
+--sf-swap|120ms
+--sf-user|var(--ink-pen)
+--sf-warn|var(--warn)
+--sh-edge|var(--sh-lo, var(--t3))
+--sh-half|var(--sh-mid, var(--t2))
+--sh-lo|var(--t2)
+--sh-lo|var(--t3)
+--sh-pad|0em
+--sh-peak|var(--sh-hi, var(--t1))
+--sh-w|var(--sh-band, 5em)
+--sheet-a|light-dark(rgba(255, 255, 255, 0.82), var(--card))
+--sheet-a|var(--card) !important
+--sheet-b|light-dark(rgba(252, 252, 254, 0.7), var(--card))
+--sheet-b|var(--card) !important
+--sheet-drop|0 1px 2px rgba(0, 0, 0, 0.5), 0 16px 40px -18px rgba(0, 0, 0, 0.7)
+--sheet-in|inset 0 1px 0 rgba(255, 255, 255, 0.05)
+--sheet-in|inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 0 0 1px rgba(255, 255, 255, 0.6)
+--sheet-rim|linear-gradient(
+--sheet-rim|linear-gradient(rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.09))
+--side|8px
+--sp-node|var(--sp-panel)
+--sp-node|var(--tv-bg, var(--panel))
+--sp-pad|max(16px, min(40px, 4%))
+--sp-panel|var(--tv-bg, var(--panel))
+--sp-side|max(calc(var(--sp-pad) + var(--tv-px, 0px)), calc(50% - 420px))
+--sq-cols|28px minmax(0, 1fr) 128px
+--sq-cols|28px minmax(0, 1fr) 200px 128px
+--stderr|#272115
+--stderr|#fdf6e3
+--st|var(--accent)
+--st|var(--bad)
+--st|var(--ok)
+--st|var(--t3)
+--st|var(--warn)
+--t1|light-dark(#000, #fff) !important
+--t1|light-dark(#1b1c20, #ededed)
+--t2|light-dark(#303030, #ddd) !important
+--t2|light-dark(#55575f, #a1a1a1)
+--t3|light-dark(#505050, #bbb) !important
+--t3|light-dark(#6a6c74, #8a8a92)
+--t4|light-dark(#606060, #aaa) !important
+--t4|light-dark(#b3b5bb, #55555c)
+--tb-btn-r|7px
+--tb-btn-r|8px
+--tb-btn|24px
+--tb-btn|28px
+--tbl-head|light-dark(#fafaf9, #111113)
+--tc|light-dark(#007aff, #0a84ff)
+--tc|light-dark(#1ea0be, #40c8e0)
+--tc|light-dark(#28b450, #30d158)
+--tc|light-dark(#af52de, #bf5af2)
+--tc|light-dark(#e6ac00, #ffd60a)
+--tc|light-dark(#ff2d55, #ff375f)
+--tc|light-dark(#ff3b30, #ff453a)
+--tc|light-dark(#ff9500, #ff9f0a)
+--tc|var(--bad)
+--tc|var(--ink-pen, var(--warn))
+--tc|var(--live)
+--tc|var(--ok)
+--tc|var(--sf-accent, var(--accent))
+--tc|var(--sf-bad)
+--tc|var(--sf-info)
+--tc|var(--sf-muted)
+--tc|var(--sf-neutral)
+--tc|var(--sf-ok)
+--tc|var(--sf-user)
+--tc|var(--sf-warn)
+--tc|var(--t3)
+--tg|var(--lane-5)
+--th|168px
+--tile-a|light-dark(#fff, #1e1e22) !important
+--tile-a|light-dark(rgba(255, 255, 255, 0.86), rgba(30, 30, 34, 0.78))
+--tile-b|light-dark(#fafbfe, #141417) !important
+--tile-b|light-dark(rgba(250, 251, 254, 0.72), rgba(20, 20, 23, 0.72))
+--tk-comment|var(--t3)
+--tk-constant|light-dark(#737007, #e0da69)
+--tk-deleted|var(--bad)
+--tk-doc|light-dark(#35726b, #7bb9b0)
+--tk-escape|light-dark(#055c3e, #a0f8c5)
+--tk-function|light-dark(#2448c4, #8fb6ff)
+--tk-heading|light-dark(#6744c5, #b6a5fd)
+--tk-inserted|var(--ok)
+--tk-keyword|light-dark(#8a3fd6, #c29bff)
+--tk-link|light-dark(#0070a6, #6fc1f6)
+--tk-macro|light-dark(#a52a9a, #f08ade)
+--tk-number|light-dark(#b25e00, #f5b54a)
+--tk-operator|light-dark(#c2335f, #ff8db2)
+--tk-property|light-dark(#325a86, #a8d1ee)
+--tk-punct|var(--t2)
+--tk-string|light-dark(#1d7f52, #5fd39c)
+--tk-tag|light-dark(#b63b32, #f8907f)
+--tk-type|light-dark(#0b7894, #4fd2ee)
+--tk-variable|var(--t1)
+--tl-inset|90px
+--tl|#28c840
+--tl|#febc2e
+--tl|#ff5f57
+--tn-band|max(28px, calc(40px * var(--tn-zoom, 1)))
+--tn-band|var(--tn-bar)
+--tn-bar|max(28px, calc(38px * var(--tn-zoom, 1)))
+--tn-bar|max(28px, calc(40px * var(--tn-zoom, 1)))
+--tn-bar|max(28px, calc(44px * var(--tn-zoom, 1)))
+--tn-done-head|color-mix(in oklab, var(--ok), white 35%)
+--tn-done-tail|rgb(from var(--ok) r g b/55%)
+--tn-home-clear|min(var(--tn-home), calc(var(--tn-home) * 0.4 + 6px))
+--tn-home|0px
+--tn-island-gap|calc(4px * var(--tn-zoom, 1))
+--tn-island-r|calc(12px * var(--tn-zoom, 1))
+--tn-rail-top|calc(52px * var(--tn-zoom, 1))
+--tn-rail-top|max(52px, calc(52px * var(--tn-zoom, 1)))
+--tn-sheet|0px
+--tn-sl-lift|max(0px, calc(var(--tn-home-clear) - 6px * var(--tn-zoom, 1)))
+--tn-tile-gap|calc(3px * var(--tn-zoom, 1))
+--tn-tile-r|calc(11px * var(--tn-zoom, 1))
+--topbar-bg|light-dark(rgb(from var(--tn-page) r g b/72%), rgb(from var(--tn-page) r g b/56%))
+--topbar-bg|light-dark(rgba(239, 239, 236, 0.72), rgba(0, 0, 0, 0.56))
+--topbar-bg|transparent
+--topbar-bg|transparent !important
+--topbar-bg|var(--page) !important
+--tp-rim|rgb(from var(--tc) r g b/65%)
+--tv-bg|light-dark(#fcfcfb, #0b0b0c)
+--tv-cur-ink|light-dark(#fcfcfb, #0b0b0c)
+--tv-cur|light-dark(#2b2d33, #e4e4e7)
+--tv-fg|light-dark(#1f2126, #e4e4e7)
+--tv-font|var(--mono)
+--tv-hit|light-dark(rgba(245, 177, 61, 0.78), rgba(245, 177, 61, 0.6))
+--tv-m1|light-dark(rgba(245, 177, 61, 0.42), rgba(245, 177, 61, 0.34))
+--tv-m2|light-dark(rgb(from var(--accent) r g b/26%), rgb(from var(--accent) r g b/34%))
+--tv-m3|light-dark(rgb(from var(--live) r g b/24%), rgb(from var(--live) r g b/32%))
+--tv-pb-past|0.55
+--tv-pb-rule|0.3
+--tv-sel|light-dark(rgb(from var(--accent) r g b/20%), rgb(from var(--accent) r g b/32%))
+--tv-sel|light-dark(rgb(from var(--tn-sel) r g b/22%), rgb(from var(--tn-sel) r g b/34%))
+--tw|200px
+--vt-room|var(--vt-strip)
+--vt-room|var(--vt-w)
+--vt-strip|8px
+--vt-w|236px
+--warn|light-dark(#d98a0b, #f5a524)
+--well-line|light-dark(rgba(27, 28, 48, 0.065), rgba(255, 255, 255, 0.075))
+--well-line|rgb(from var(--ink) r g b/6.5%)
+--well|light-dark(rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.035))
+--xp-bg|light-dark(#fcfcfb, #1d1d21) !important
+--xp-bg|light-dark(rgba(252, 252, 251, 0.9), rgba(18, 18, 21, 0.86))

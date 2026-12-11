@@ -73,6 +73,26 @@ describe("labelFor (terminal tabs)", () => {
     ).toBe("ping 127.0.0.1 -n 8");
   });
 
+  it.each([
+    ["claude", "Claude"],
+    ["claude --resume", "Claude --resume"],
+    ["codex --no-alt-screen", "Codex --no-alt-screen"],
+    ["opencode", "OpenCode"],
+  ])("capitalizes the display name for %s", (cmdline, expected) => {
+    expect(labelFor(terminalTab(), { runningCmdline: cmdline })).toBe(
+      expected,
+    );
+  });
+
+  it("keeps unrelated commands and similar prefixes unchanged", () => {
+    expect(labelFor(terminalTab(), { runningCmdline: "npm run dev" })).toBe(
+      "npm run dev",
+    );
+    expect(labelFor(terminalTab(), { runningCmdline: "claudette" })).toBe(
+      "claudette",
+    );
+  });
+
   it("ignores an empty running command line", () => {
     expect(
       labelFor(terminalTab({ cwd: "/Users/me/projects/kite" }), {

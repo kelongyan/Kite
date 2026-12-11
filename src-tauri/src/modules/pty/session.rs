@@ -1,30 +1,21 @@
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+#[cfg(any(windows, test))]
+use std::time::Duration;
+use std::time::Instant;
 
 use portable_pty::{native_pty_system, ChildKiller, MasterPty, PtySize};
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager};
 
 use super::da_filter::DaFilter;
+use super::output::OutputQueue;
 use super::shell_init;
 
-// Flusher coalesces a short window after first-byte arrival so we send chunks,
-// not single bytes. MAX_IDLE is only a safety net for missed signals.
-const FLUSH_COALESCE: Duration = Duration::from_millis(4);
-const FLUSH_MAX_IDLE: Duration = Duration::from_millis(50);
 const READ_BUF: usize = 16 * 1024;
-// Cap on buffered-but-not-yet-flushed bytes. On overflow we discard the
-// entire pending buffer and emit an SGR-reset + notice in its place.
-// Dropping a partial prefix would slice a CSI sequence in half and corrupt
-// xterm's screen state. 4 MiB is ~1000 full 80x24 screens.
-const MAX_PENDING: usize = 4 * 1024 * 1024;
-// Hard reset (ESC c) + dim notice. Written verbatim into the stream when
-// we're forced to discard backlog.
-const OVERFLOW_NOTICE: &[u8] = b"\x1bc\x1b[2m[kite: dropped output due to backpressure]\x1b[0m\r\n";
 
 pub struct Session {
     // Field drop order is intentional. Rust drops fields top-to-bottom:
@@ -122,6 +113,7 @@ pub fn spawn(
     cwd: Option<String>,
     shell: Option<String>,
     theme_mode: Option<String>,
+    report_text_measurement: bool,
     on_data: Channel<Response>,
     on_exit: Channel<i32>,
     owner_label: String,
@@ -137,6 +129,21 @@ pub fn spawn(
         pixel_height: 0,
     };
     let pair = pty_system.openpty(size).map_err(|e| e.to_string())?;
+
+    // portable-pty selects its process-wide Windows backend on first open.
+    // Use the same ordered channel as the bytes, before starting the reader.
+    #[cfg(windows)]
+    if report_text_measurement {
+        let header = format!(
+            r#"{{"textMeasurement":"{}"}}"#,
+            super::text_width::profile()
+        );
+        on_data
+            .send(Response::new(header.to_owned()))
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    let _ = report_text_measurement;
 
     let cmd = shell_init::build_command(cwd, shell, theme_mode)?;
     let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
@@ -179,9 +186,7 @@ pub fn spawn(
         owner_label,
     });
 
-    let pending: Arc<(Mutex<Vec<u8>>, Condvar)> =
-        Arc::new((Mutex::new(Vec::with_capacity(READ_BUF)), Condvar::new()));
-    let done = Arc::new(AtomicBool::new(false));
+    let pending = Arc::new(OutputQueue::default());
     let spawn_at = Instant::now();
 
     // Dedicated input thread. pty_write only queues bytes, so a shell that
@@ -229,15 +234,10 @@ pub fn spawn(
                         if filtered.is_empty() {
                             continue;
                         }
-                        let (lock, cv) = &*pending_r;
-                        let mut g = lock.lock().unwrap();
-                        if g.len() + filtered.len() > MAX_PENDING {
-                            dropped_bytes += g.len() as u64;
-                            g.clear();
-                            g.extend_from_slice(OVERFLOW_NOTICE);
-                        }
-                        g.extend_from_slice(&filtered);
-                        cv.notify_one();
+                        let Some(dropped) = pending_r.push(&filtered) else {
+                            break;
+                        };
+                        dropped_bytes += dropped as u64;
                     }
                     Err(e) => {
                         log::debug!("pty reader ended: {e}");
@@ -245,48 +245,27 @@ pub fn spawn(
                     }
                 }
             }
-            pending_r.1.notify_one();
+            pending_r.finish();
             if dropped_bytes > 0 {
-                log::warn!("pty backpressure: dropped {dropped_bytes} bytes (cap {MAX_PENDING})");
+                log::warn!("pty backpressure: dropped {dropped_bytes} bytes");
             }
         })
         .map_err(|e| format!("spawn pty reader thread: {e}"))?;
 
-    let on_data_flush = on_data.clone();
     let pending_f = pending.clone();
-    let done_f = done.clone();
-    thread::Builder::new()
+    let flusher = thread::Builder::new()
         .name("kite-pty-flusher".into())
         .spawn(move || {
-            let (lock, cv) = &*pending_f;
-            loop {
-                {
-                    let mut g = lock.lock().unwrap();
-                    while g.is_empty() {
-                        if done_f.load(Ordering::Acquire) {
-                            return;
-                        }
-                        let (next, _) = cv.wait_timeout(g, FLUSH_MAX_IDLE).unwrap();
-                        g = next;
-                    }
-                }
-                // Coalesce a short window so a burst flushes as one chunk.
-                thread::sleep(FLUSH_COALESCE);
-                let chunk = std::mem::take(&mut *lock.lock().unwrap());
-                if chunk.is_empty() {
-                    continue;
-                }
-                if let Err(e) = on_data_flush.send(Response::new(chunk)) {
+            while let Some(chunk) = pending_f.next() {
+                if let Err(e) = on_data.send(Response::new(chunk)) {
                     log::debug!("pty flusher exiting, channel closed: {e}");
+                    pending_f.finish();
                     break;
                 }
             }
         })
         .map_err(|e| format!("spawn pty flusher thread: {e}"))?;
 
-    let on_data_exit = on_data;
-    let pending_e = pending;
-    let done_e = done;
     let app_waiter = app;
     let exited_w = exited;
     thread::Builder::new()
@@ -300,8 +279,7 @@ pub fn spawn(
                 }
             };
             exited_w.store(true, Ordering::Release);
-            // Wait for the reader to hit EOF before taking a final snapshot of
-            // `pending`, so the last line of output never races the Exit event.
+            // Give the reader time to enqueue the console's final output.
             // The deadline only guards a stuck conhost: EOF normally lands
             // within milliseconds of the child exiting.
             #[cfg(windows)]
@@ -315,15 +293,12 @@ pub fn spawn(
             if let Err(e) = reader_thread.join() {
                 log::error!("pty reader thread panicked: {e:?}");
             }
-            let (lock, cv) = &*pending_e;
-            let tail = std::mem::take(&mut *lock.lock().unwrap());
-            if !tail.is_empty() {
-                if let Err(e) = on_data_exit.send(Response::new(tail)) {
-                    log::debug!("pty final-data send failed (channel closed): {e}");
-                }
+            pending.finish();
+            // Keep the flusher as the sole sender. Exit follows the last data
+            // even when the final payload was waiting for a matching repaint.
+            if flusher.join().is_err() {
+                log::error!("pty flusher thread panicked: {id}");
             }
-            done_e.store(true, Ordering::Release);
-            cv.notify_all();
             if let Err(e) = on_exit.send(code) {
                 log::debug!("pty exit send failed (channel closed): {e}");
             }

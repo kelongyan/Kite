@@ -71,7 +71,7 @@ export function TerminalStack({
   }, [terminals]);
 
   // Direction-aware stage entrance on tab switch (Tern's tsw-in-next/prev):
-  // the incoming surface fades in from the direction it sits on the strip.
+  // the incoming surface moves from its tab's direction at full opacity.
   // Under-160ms consecutive switches skip the animation so rapid Ctrl+Tab
   // never strobes.
   const [stageAnim, setStageAnim] = useState<{

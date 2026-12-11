@@ -1,5 +1,5 @@
 import { zhCN } from "@/modules/i18n/messages/zh-CN";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type CommandPaletteActionContext,
   createCommandItems,
@@ -16,6 +16,8 @@ function context(
     openNewTab: noop,
     openNewWindow: noop,
     closeActiveTabOrPane: noop,
+    reopenClosedTab: noop,
+    hasClosedTab: false,
     splitPaneRight: noop,
     splitPaneDown: noop,
     toggleZoomPane: noop,
@@ -52,5 +54,48 @@ describe("createCommandItems", () => {
     items.find((item) => item.id === "tab.new")?.run();
 
     expect(opened).toBe(true);
+  });
+
+  it("provides localized workspace and task commands", () => {
+    const items = createCommandItems(context());
+
+    expect(items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "workspace.save",
+          title: "保存工作区模板",
+        }),
+        expect.objectContaining({
+          id: "workspace.open",
+          title: "打开工作区模板",
+        }),
+        expect.objectContaining({
+          id: "terminal.recentCommands",
+          title: "最近命令",
+        }),
+        expect.objectContaining({
+          id: "terminal.backgroundTasks",
+          title: "后台任务",
+        }),
+      ]),
+    );
+  });
+
+  it("enables reopening a closed tab only when one is available", () => {
+    const reopenClosedTab = vi.fn();
+    const unavailable = createCommandItems(context()).find(
+      (item) => item.id === "tab.reopenClosed",
+    );
+    const available = createCommandItems(
+      context({ hasClosedTab: true, reopenClosedTab }),
+    ).find((item) => item.id === "tab.reopenClosed");
+
+    expect(unavailable).toMatchObject({
+      disabledReason: "没有已关闭的标签",
+      shortcutId: "tab.reopenClosed",
+    });
+    expect(available?.disabledReason).toBeUndefined();
+    available?.run();
+    expect(reopenClosedTab).toHaveBeenCalledOnce();
   });
 });

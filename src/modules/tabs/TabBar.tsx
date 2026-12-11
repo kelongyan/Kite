@@ -74,6 +74,7 @@ export function TabBar({
   const messages = useMessages().mainShell.tabs;
   const activityTabIds = useTabActivityStore((s) => s.activeTabs);
   const leafStates = useTabActivityStore((s) => s.leafStates);
+  const leafProgress = useTabActivityStore((s) => s.leafProgress);
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -385,6 +386,16 @@ export function TabBar({
               // follows urgency: a running command outranks a failed finish,
               // which outranks a clean background finish, then the bell pulse.
               const tabLeafIds = leafIds(t.paneTree);
+              const progressLeafId = leafProgress.has(t.activeLeafId)
+                ? t.activeLeafId
+                : tabLeafIds.find((id) => leafProgress.has(id));
+              const progress =
+                progressLeafId === undefined
+                  ? undefined
+                  : leafProgress.get(progressLeafId);
+              const progressLabel = progress
+                ? `${messages.progress[progress.state]}${progress.percent === null ? "" : ` ${progress.percent}%`}`
+                : undefined;
               const workingLeafId = tabLeafIds.find(
                 (id) => leafStates.get(id)?.state === "working",
               );
@@ -471,6 +482,11 @@ export function TabBar({
                   value={String(t.id)}
                   data-tab-id={t.id}
                   data-tab-active={isActive ? "true" : undefined}
+                  aria-label={
+                    progressLabel
+                      ? `${labelFor(t, tabLabelOptions)}，${progressLabel}`
+                      : undefined
+                  }
                   onPointerDown={(e) => {
                     if (e.button !== 0) return;
                     if ((e.target as HTMLElement).closest("[data-no-drag]"))
@@ -620,6 +636,25 @@ export function TabBar({
                       compact={compact}
                     />
                   </span>
+                  {progress && (
+                    <span
+                      aria-hidden
+                      data-tab-progress={progress.state}
+                      title={progressLabel}
+                      className={cn(
+                        "shrink-0 whitespace-nowrap text-[10px] font-medium tabular-nums",
+                        progress.state === "error"
+                          ? "text-destructive"
+                          : progress.state === "paused"
+                            ? "text-amber-700 dark:text-amber-400"
+                            : "text-muted-foreground",
+                      )}
+                    >
+                      {progress.state === "error" ? "! " : null}
+                      {progress.state === "paused" ? "Ⅱ " : null}
+                      {progress.percent === null ? "…" : `${progress.percent}%`}
+                    </span>
+                  )}
                   {tabs.length > 1 && (
                     // A nested <button> inside the Radix trigger button is
                     // invalid HTML, so this stays a span; the role, tabIndex,

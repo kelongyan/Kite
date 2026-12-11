@@ -22,6 +22,22 @@ afterEach(() => {
 });
 
 describe("PTY raw input IPC", () => {
+  it("selects the host width before drawing bytes, including during open", async () => {
+    const seen: string[] = [];
+    invoke.mockImplementationOnce(async (_command, args) => {
+      expect(args.reportTextMeasurement).toBe(true);
+      args.onData.onmessage({ textMeasurement: "openconsole-console" });
+      const text = '{"textMeasurement":"openconsole-console"}';
+      args.onData.onmessage(new TextEncoder().encode(text).buffer);
+      return 7;
+    });
+    await openPty(80, 24, {
+      onTextMeasurement: (profile) => seen.push(profile),
+      onData: (bytes) => seen.push(new TextDecoder().decode(bytes)),
+    });
+    expect(seen).toEqual(["openconsole-console", '{"textMeasurement":"openconsole-console"}']);
+  });
+
   it("UTF-8 encodes text and passes mouse bytes unchanged with the PTY header", async () => {
     const pty = await openPty(80, 24, { onData: () => {} });
     const openCall = invoke.mock.calls.find(

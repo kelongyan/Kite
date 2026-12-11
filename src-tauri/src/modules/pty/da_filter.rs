@@ -2,11 +2,8 @@ const ESC: u8 = 0x1b;
 const LBRACKET: u8 = 0x5b;
 const FINAL_C: u8 = 0x63;
 const FINAL_N: u8 = 0x6e;
-const PREFIX_GT: u8 = 0x3e;
 const PREFIX_EQ: u8 = 0x3d;
 
-const DA1_REPLY: &[u8] = b"\x1b[?1;2c";
-const DA2_REPLY: &[u8] = b"\x1b[>0;276;0c";
 // pwsh/PSReadLine blocks on a startup cursor-position query (ESC[6n) before any
 // renderer slot is bound to answer it; on a fresh console the cursor is at home.
 const DSR_CPR_REPLY: &[u8] = b"\x1b[1;1R";
@@ -78,16 +75,16 @@ impl DaFilter {
                         if b == FINAL_C {
                             let middle = &self.hold[2..self.hold.len() - 1];
                             let is_response = middle.contains(&b'?') || middle.contains(&b';');
-                            let prefix = middle.first().copied().unwrap_or(0);
-                            if is_response {
+                            let is_da3 = !is_response && middle.first().copied() == Some(PREFIX_EQ);
+                            // DA1/DA2 are answered by xterm.js on the normal input
+                            // path (its replies match this filter's old ones). Pre-
+                            // answering them here wrote a stray reply into the
+                            // shell's input queue at startup, and PSReadLine's
+                            // first read consumed the user's first key together with
+                            // it, swallowing that character. DA3 is dropped because
+                            // xterm ignores it too.
+                            if !is_da3 {
                                 out.extend_from_slice(&self.hold);
-                            } else {
-                                match prefix {
-                                    PREFIX_GT => respond(DA2_REPLY),
-                                    PREFIX_EQ => {}
-                                    0 | b'0'..=b'9' => respond(DA1_REPLY),
-                                    _ => out.extend_from_slice(&self.hold),
-                                }
                             }
                         } else if b == FINAL_N
                             && self.hold.len() == 4
@@ -129,27 +126,27 @@ mod tests {
     }
 
     #[test]
-    fn da1_bare() {
+    fn da1_passes_through_for_xterm_to_answer() {
         let mut f = DaFilter::new();
         let (out, replies) = run(&mut f, b"\x1b[c");
-        assert!(out.is_empty());
-        assert_eq!(replies, vec![DA1_REPLY.to_vec()]);
+        assert_eq!(out, b"\x1b[c");
+        assert!(replies.is_empty());
     }
 
     #[test]
-    fn da1_with_zero_param() {
+    fn da1_with_zero_param_passes_through() {
         let mut f = DaFilter::new();
         let (out, replies) = run(&mut f, b"\x1b[0c");
-        assert!(out.is_empty());
-        assert_eq!(replies, vec![DA1_REPLY.to_vec()]);
+        assert_eq!(out, b"\x1b[0c");
+        assert!(replies.is_empty());
     }
 
     #[test]
-    fn da2_secondary() {
+    fn da2_passes_through_for_xterm_to_answer() {
         let mut f = DaFilter::new();
         let (out, replies) = run(&mut f, b"\x1b[>c");
-        assert!(out.is_empty());
-        assert_eq!(replies, vec![DA2_REPLY.to_vec()]);
+        assert_eq!(out, b"\x1b[>c");
+        assert!(replies.is_empty());
     }
 
     #[test]
@@ -172,8 +169,8 @@ mod tests {
     fn embedded_da_preserves_surrounding() {
         let mut f = DaFilter::new();
         let (out, replies) = run(&mut f, b"pre\x1b[0cpost");
-        assert_eq!(out, b"prepost");
-        assert_eq!(replies, vec![DA1_REPLY.to_vec()]);
+        assert_eq!(out, b"pre\x1b[0cpost");
+        assert!(replies.is_empty());
     }
 
     #[test]
@@ -190,9 +187,9 @@ mod tests {
         let (out1, r1) = run(&mut f, b"\x1b");
         let (out2, r2) = run(&mut f, b"[");
         let (out3, r3) = run(&mut f, b"c");
-        assert!(out1.is_empty() && out2.is_empty() && out3.is_empty());
-        assert!(r1.is_empty() && r2.is_empty());
-        assert_eq!(r3, vec![DA1_REPLY.to_vec()]);
+        assert!(out1.is_empty() && out2.is_empty());
+        assert_eq!(out3, b"\x1b[c");
+        assert!(r1.is_empty() && r2.is_empty() && r3.is_empty());
     }
 
     #[test]
@@ -207,8 +204,8 @@ mod tests {
     fn double_esc() {
         let mut f = DaFilter::new();
         let (out, replies) = run(&mut f, b"\x1b\x1b[c");
-        assert_eq!(out, b"\x1b");
-        assert_eq!(replies, vec![DA1_REPLY.to_vec()]);
+        assert_eq!(out, b"\x1b\x1b[c");
+        assert!(replies.is_empty());
     }
 
     #[test]
@@ -300,10 +297,10 @@ mod tests {
     }
 
     #[test]
-    fn da_still_answered_with_cpr_logic() {
+    fn da_forwarded_even_with_cpr_logic() {
         let mut f = DaFilter::new();
         let (out, replies) = run(&mut f, b"\x1b[c");
-        assert!(out.is_empty());
-        assert_eq!(replies, vec![DA1_REPLY.to_vec()]);
+        assert_eq!(out, b"\x1b[c");
+        assert!(replies.is_empty());
     }
 }

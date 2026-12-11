@@ -19,7 +19,13 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", default-features = false, features = [
+  "wry",
+  "compression",
+  "dynamic-acl",
+  "x11",
+  "dbus",
+] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 ureq = "3"
@@ -68,8 +74,10 @@ tauri-plugin-clipboard-manager = "2"
 windows-sys = { version = "0.61", features = [
 	"Win32_Foundation",
 	"Win32_Security",
+	"Win32_Storage_FileSystem",
 	"Win32_System_Console",
 	"Win32_System_JobObjects",
+	"Win32_System_LibraryLoader",
 	"Win32_System_Threading",
 	"Win32_System_Diagnostics_ToolHelp",
 	"Win32_Graphics_Gdi",
@@ -96,3 +104,8 @@ lto = "thin"
 opt-level = "s"
 panic = "abort"
 strip = true
+
+[patch.crates-io]
+# Keep the pinned PTY implementation, but request Windows console cell widths.
+# Microsoft's ConPTY header names bit 0x18 PSEUDOCONSOLE_GLYPH_WIDTH_CONSOLE.
+portable-pty = { path = "../vendor/portable-pty" }

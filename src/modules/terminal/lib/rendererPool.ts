@@ -1,14 +1,15 @@
 import { resolveFontFamily } from "@/lib/fonts";
+import { IS_WINDOWS } from "@/lib/platform";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { buildTerminalTheme } from "@/styles/terminalTheme";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { FitAddon } from "@xterm/addon-fit";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { SearchAddon, type ISearchOptions } from "@xterm/addon-search";
-import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { type FontWeight, type ITheme, Terminal } from "@xterm/xterm";
+import { type FontWeight, Terminal } from "@xterm/xterm";
+import { bindConptyDomWidths } from "./conptyDomWidths";
 import { shouldCursorBlink } from "./cursorBlink";
 import {
   computeTerminalCursorOverlayBox,
@@ -16,10 +17,7 @@ import {
   resolveTerminalNativeCursorShape,
   resolveTerminalNativeCursorWidth,
   resolveTerminalCursorViewportPosition,
-  shouldInterceptTerminalCursorColor,
-  shouldInterceptTerminalCursorStyle,
   shouldShowTerminalCursorOverlay,
-  shouldSuppressNativeCursor,
   type TerminalCursorAnimation,
   type TerminalCursorOverlayBox,
   type TerminalCursorShape,
@@ -27,22 +25,16 @@ import {
   terminalCursorMaskColor,
 } from "./cursorStyle";
 import {
-  shouldHoldTerminalCursorMotionForHiddenCursor,
   shouldAnimateTerminalCursorMotion,
   shouldSuppressCursorMotionForInput,
-  TERMINAL_CURSOR_FALLBACK_REFRESH_MS,
-  TERMINAL_CURSOR_MOTION_HIDDEN_GRACE_MS,
   TERMINAL_CURSOR_MOTION_INTENT_MS,
   TERMINAL_CURSOR_MOTION_SUPPRESS_MS,
   TERMINAL_CURSOR_MOTION_TRANSITION_MS,
   isSameTerminalCursorGrid,
-  resolveTerminalCursorFallback,
-  type TerminalCursorFallbackDecision,
   type TerminalCursorGridPosition,
   type TerminalCursorSmoothCaretAnimation,
 } from "./cursorMotion";
 import {
-  findVisibleCursorCell,
   type ImeCursor,
   resolveTerminalImeAnchorCursor,
   setTerminalImeCompositionActive,
@@ -55,6 +47,7 @@ import {
 } from "./keymap";
 import { isSafeLinkUri, shouldActivateLink } from "./linkPolicy";
 import { formatOscColorReply } from "./osc-handlers";
+import { configureTerminalUnicode, type TerminalUnicodeProfile } from "./terminalUnicode";
 import type { PtyInput } from "./ptyInput";
 import { usePasteGuardStore } from "./pasteGuardStore";
 import {
@@ -67,7 +60,6 @@ import {
   isNoopSynchronizedOutputFrame,
   shouldDropNoopSynchronizedOutput,
 } from "./synchronizedOutput";
-import { emitTerminalActivity } from "./terminalActivity";
 import {
   readTerminalClipboard,
   writeTerminalClipboard,
@@ -116,9 +108,14 @@ export type Slot = {
   readonly searchAddon: SearchAddon;
   readonly host: HTMLDivElement;
   webglAddon: WebglAddon | null;
+  removeContextLossListener: (() => void) | null;
+  disposeConptyDomWidths?: () => void;
   webglCanvases: HTMLCanvasElement[];
   currentLeafId: number | null;
   pendingTerminalWrites: number;
+  binding: number;
+  restoring: boolean;
+  drainingForEviction: boolean;
   // A write callback can leave the VT parser mid-sequence. A parsed no-op
   // frame establishes a safe boundary before later identical frames are dropped.
   noopSynchronizedOutputPrimed: boolean;
@@ -133,7 +130,10 @@ export type Slot = {
   ptyTimer: ReturnType<typeof setTimeout> | null;
   webglReapTimer: ReturnType<typeof setTimeout> | null;
   slotReapTimer: ReturnType<typeof setTimeout> | null;
-  unhideRaf: number | null;
+  pendingReveal: {
+    dispose: () => void;
+    deadline: ReturnType<typeof setTimeout>;
+  } | null;
   imeRaf: number | null;
   imeTimer: ReturnType<typeof setTimeout> | null;
   imeComposing: boolean;
@@ -143,18 +143,14 @@ export type Slot = {
   cursorOverlayVisual: HTMLDivElement | null;
   cursorOverlayMask: HTMLDivElement | null;
   cursorOverlayRaf: number | null;
-  cursorOverlayHiddenTimer: ReturnType<typeof setTimeout> | null;
   cursorOverlayMotionTimer: ReturnType<typeof setTimeout> | null;
   cursorDisposers: (() => void)[];
   cursorMotionIntentUntil: number;
   cursorMotionSuppressUntil: number;
   cursorMotionTransitionUntil: number;
   cursorOverlayLastGrid: TerminalCursorGridPosition | null;
-  // Inferred position of a hidden terminal cursor, held between frames so a
-  // continuously redrawing TUI cannot yank the overlay cursor around.
-  cursorFallbackGrid: TerminalCursorGridPosition | null;
-  cursorFallbackAt: number;
-  cursorNativeSuppressed: boolean;
+  maskedCursor: { cursor: XtermColor; cursorAccent: XtermColor } | null;
+  customCursorColor: boolean;
   lastCols: number;
   lastRows: number;
   lastW: number;
@@ -470,7 +466,7 @@ function termOptions() {
     fontWeight: prefs.terminalFontWeight as FontWeight,
     letterSpacing: prefs.terminalLetterSpacing,
     fontSize: Math.max(4, Math.round(prefs.terminalFontSize * prefs.zoomLevel)),
-    theme: terminalThemeForCursorAnimation(prefs.terminalCursorAnimation),
+    theme: buildTerminalTheme(),
     cursorBlink: false,
     cursorStyle: resolveTerminalNativeCursorShape(
       prefs.terminalCursorAnimation,
@@ -491,17 +487,9 @@ function termOptions() {
   };
 }
 
-function terminalThemeForCursorAnimation(
-  animation: TerminalCursorAnimation,
-): ITheme {
-  const theme = buildTerminalTheme();
-  if (!shouldSuppressNativeCursor(animation)) return theme;
-  const suppressedCursorColor = theme.background ?? "rgb(0, 0, 0)";
-  return {
-    ...theme,
-    cursor: suppressedCursorColor,
-    cursorAccent: suppressedCursorColor,
-  };
+export function applyLeafTextMeasurement(leafId: number, profile: TerminalUnicodeProfile): void {
+  const slot = getLiveSlotForLeaf(leafId);
+  if (slot) configureTerminalUnicode(slot.term, IS_WINDOWS, profile);
 }
 
 function createSlot(): Slot {
@@ -509,9 +497,6 @@ function createSlot(): Slot {
   const fitAddon = new FitAddon();
   const serializeAddon = new SerializeAddon();
   const searchAddon = new SearchAddon();
-  // Unicode 11 width tables: emoji and recent CJK additions measure correctly.
-  term.loadAddon(new Unicode11Addon());
-  term.unicode.activeVersion = "11";
   term.loadAddon(fitAddon);
   term.loadAddon(serializeAddon);
   term.loadAddon(searchAddon);
@@ -558,9 +543,13 @@ function createSlot(): Slot {
     searchAddon,
     host,
     webglAddon: null,
+    removeContextLossListener: null,
     webglCanvases: [],
     currentLeafId: null,
     pendingTerminalWrites: 0,
+    binding: 0,
+    restoring: false,
+    drainingForEviction: false,
     noopSynchronizedOutputPrimed: false,
     retainedLeafId: null,
     parked: false,
@@ -571,7 +560,7 @@ function createSlot(): Slot {
     ptyTimer: null,
     webglReapTimer: null,
     slotReapTimer: null,
-    unhideRaf: null,
+    pendingReveal: null,
     imeRaf: null,
     imeTimer: null,
     imeComposing: false,
@@ -581,16 +570,14 @@ function createSlot(): Slot {
     cursorOverlayVisual: null,
     cursorOverlayMask: null,
     cursorOverlayRaf: null,
-    cursorOverlayHiddenTimer: null,
     cursorOverlayMotionTimer: null,
     cursorDisposers: [],
     cursorMotionIntentUntil: 0,
     cursorMotionSuppressUntil: 0,
     cursorMotionTransitionUntil: 0,
     cursorOverlayLastGrid: null,
-    cursorFallbackGrid: null,
-    cursorFallbackAt: 0,
-    cursorNativeSuppressed: false,
+    maskedCursor: null,
+    customCursorColor: false,
     lastCols: term.cols,
     lastRows: term.rows,
     lastW: 0,
@@ -674,7 +661,8 @@ function createSlot(): Slot {
   });
 
   term.onData((data) => {
-    const leafId = slot.currentLeafId;
+    // The parser can answer a device query after its leaf has been parked.
+    const leafId = slot.currentLeafId ?? slot.retainedLeafId;
     if (leafId === null) return;
     if (shouldSuppressCursorMotionForInput(data)) {
       suppressSlotCursorMotion(slot);
@@ -725,12 +713,6 @@ function createSlot(): Slot {
       const leafId = slot.currentLeafId;
       if (leafId !== null) notifyLeafSearchResults(leafId, event);
     }).dispose,
-    term.onBell(() => {
-      // Retained (hidden-released) slots keep parsing live output; their
-      // bells are exactly the ones worth surfacing.
-      const leafId = slot.currentLeafId ?? slot.retainedLeafId;
-      if (leafId !== null) emitTerminalActivity({ leafId, kind: "bell" });
-    }).dispose,
     () => host.removeEventListener("pointerdown", onPointerDown, true),
     () => {
       if (copyOnSelectTimer !== null) {
@@ -743,6 +725,12 @@ function createSlot(): Slot {
   bindSlotImeAnchorSync(slot);
   bindSlotCursorControlInterceptors(slot);
   bindSlotCursorOverlaySync(slot);
+  if (IS_WINDOWS) {
+    slot.disposeConptyDomWidths = bindConptyDomWidths(
+      term,
+      () => slot.currentLeafId !== null && !slot.parked && !slot.webglAddon,
+    );
+  }
   slots.push(slot);
   return slot;
 }
@@ -807,21 +795,18 @@ function pickSlotFor(leafId: number): PickResult {
 }
 
 export type AcquireParams = {
+  textMeasurement: TerminalUnicodeProfile;
   leafId: number;
   container: HTMLDivElement;
   snapshot: string | null;
-  // True if the slot was in alt-screen mode (TUI like vim, htop, dofek)
-  // at the time it was released. When set, bindSlot skips ring replay
-  // and kicks SIGWINCH so the TUI repaints from scratch.
-  altScreen: boolean;
-  drainRing: (write: (bytes: Uint8Array) => void) => void;
+  drainRing: (write: (bytes: Uint8Array) => void) => boolean;
   shellExited: boolean;
   cols: number;
   rows: number;
   registerOsc: (term: Terminal) => (() => void)[];
 };
 
-export function acquireSlot(params: AcquireParams): Slot {
+export function acquireSlot(params: AcquireParams): Slot | null {
   const existing = slots.find((s) => s.currentLeafId === params.leafId);
   if (existing) {
     rewireSlot(existing, params);
@@ -837,6 +822,15 @@ export function acquireSlot(params: AcquireParams): Slot {
     pick.slot.currentLeafId !== params.leafId
   ) {
     detachSlotFromLeaf(pick.slot, false);
+  }
+  // Leave in-flight writes with their original parser and handlers. New PTY
+  // output goes into the old leaf's ring until the next acquisition attempt.
+  if (
+    pick.slot.retainedLeafId !== params.leafId &&
+    (pick.slot.pendingTerminalWrites > 0 || pick.slot.restoring)
+  ) {
+    pick.slot.drainingForEviction = true;
+    return null;
   }
   if (
     pick.slot.retainedLeafId !== null &&
@@ -860,6 +854,7 @@ function discardRetention(slot: Slot): void {
 }
 
 function bindSlot(slot: Slot, p: AcquireParams): void {
+  const binding = ++slot.binding;
   const fast = slot.retainedLeafId === p.leafId;
   const stale =
     !slot.webglAddon ||
@@ -868,6 +863,7 @@ function bindSlot(slot: Slot, p: AcquireParams): void {
   const hadWebgl = !!slot.webglAddon;
   slot.retainedLeafId = null;
   slot.currentLeafId = p.leafId;
+  slot.drainingForEviction = false;
   slot.lastUsedAt = performance.now();
 
   cancelPendingUnhide(slot);
@@ -884,8 +880,12 @@ function bindSlot(slot: Slot, p: AcquireParams): void {
   }
 
   slot.term.options.disableStdin = p.shellExited;
+  configureTerminalUnicode(slot.term, IS_WINDOWS, p.textMeasurement);
 
   if (!fast) {
+    setSlotNativeCursorSuppressed(slot, false);
+    slot.customCursorColor = false;
+    slot.term.options.theme = buildTerminalTheme();
     slot.term.clear();
     slot.term.reset();
     slot.noopSynchronizedOutputPrimed = false;
@@ -899,94 +899,73 @@ function bindSlot(slot: Slot, p: AcquireParams): void {
       slot.term.resize(p.cols, p.rows);
     }
 
-    if (p.snapshot) {
-      try {
-        writeToSlot(slot, p.snapshot);
-      } catch (e) {
-        console.warn("[kite] snapshot replay failed:", e);
-      }
-    }
-    if (p.altScreen) {
-      // TUI output is incremental cursor-positioned updates that can't be
-      // replayed on top of a stale snapshot; the SIGWINCH kick below makes
-      // the TUI redraw from scratch instead.
-      p.drainRing(() => {});
-    } else {
-      p.drainRing((bytes) => writeToSlot(slot, bytes));
-    }
-    try {
-      writeToSlot(slot, "\x1b[?25h");
-    } catch {}
-
-    for (const d of slot.oscDisposers) {
-      try {
-        d();
-      } catch {}
-    }
+    for (const dispose of slot.oscDisposers) dispose();
     slot.oscDisposers = p.registerOsc(slot.term);
-  } else {
-    p.drainRing((bytes) => writeToSlot(slot, bytes));
+    // A public xterm reset leaves cursor visibility intact. A fresh shell
+    // starts visible; a snapshot supplies its own DEC visibility and style.
+    writeToSlot(slot, p.snapshot || "\x1b[?25h");
   }
 
+  let buffered = false;
+  const overflow = p.drainRing((bytes) => {
+    buffered = true;
+    writeToSlot(slot, bytes);
+  });
+  slot.lastCols = p.cols;
+  slot.lastRows = p.rows;
   setupResizeObserver(slot, p);
-  slot.fitAddon.fit();
-  syncSlotImeAnchor(slot);
-  slot.lastCols = slot.term.cols;
-  slot.lastRows = slot.term.rows;
-  slot.lastW = p.container.clientWidth;
-  slot.lastH = p.container.clientHeight;
-  if (slot.lastCols !== p.cols || slot.lastRows !== p.rows) {
-    // resizePty updates session.cols/rows + pty backend; no separate scope call.
-    adapter?.resolveLeaf(p.leafId)?.resizePty(slot.lastCols, slot.lastRows);
-  }
-
-  applyCursorRenderingOnSlot(slot, adapter?.isLeafFocused(p.leafId) ?? false);
-
-  if (!fast && p.altScreen && !p.shellExited) {
-    adapter?.resolveLeaf(p.leafId)?.kickPty(slot.term.cols, slot.term.rows);
-  }
-
-  if (fast) {
-    if (stale) {
-      if (!slot.webglAddon) attachWebgl(slot);
-      try {
-        slot.term.refresh(0, slot.term.rows - 1);
-      } catch {}
-      scheduleSlotImeAnchorSync(slot);
-      scheduleSlotCursorOverlaySync(slot);
+  const finishBind = () => {
+    if (slot.binding !== binding) return;
+    slot.restoring = false;
+    if (slot.currentLeafId !== p.leafId || slot.parked) return;
+    // Measure using the renderer that will actually paint the first frame.
+    if (!attachWebgl(slot)) refitSlot(slot);
+    applyCursorRenderingOnSlot(slot, adapter?.isLeafFocused(p.leafId) ?? false);
+    if (overflow && !p.shellExited && isAltScreen(slot)) {
+      adapter?.resolveLeaf(p.leafId)?.kickPty(slot.term.cols, slot.term.rows);
     }
-    if (adapter?.isLeafFocused(p.leafId)) slot.term.focus();
+    if (slot.host.style.visibility === "hidden") {
+      revealAfterPaint(slot);
+    } else {
+      if (stale) {
+        slot.term.refresh(0, slot.term.rows - 1);
+      }
+      if (adapter?.isLeafFocused(p.leafId)) slot.term.focus();
+    }
+  };
+  if (slot.restoring || buffered || (!fast && p.snapshot)) {
+    // Cursor-addressed output belongs to the grid size at the checkpoint.
+    // Resize only once both the saved buffer and its subsequent writes parse.
+    slot.restoring = true;
+    slot.term.write("", finishBind);
   } else {
-    scheduleUnhide(slot, stale || hadWebgl);
+    finishBind();
   }
 }
 
-function scheduleUnhide(slot: Slot, stale: boolean): void {
-  slot.unhideRaf = requestAnimationFrame(() => {
-    slot.unhideRaf = requestAnimationFrame(() => {
-      slot.unhideRaf = null;
-      slot.host.style.visibility = "";
-      if (stale) {
-        if (!slot.webglAddon) attachWebgl(slot);
-        try {
-          slot.term.refresh(0, slot.term.rows - 1);
-        } catch {}
-      }
-      scheduleSlotImeAnchorSync(slot);
-      scheduleSlotCursorOverlaySync(slot);
-      const leafId = slot.currentLeafId;
-      if (leafId !== null && adapter?.isLeafFocused(leafId)) {
-        slot.term.focus();
-      }
-    });
-  });
+function revealAfterPaint(slot: Slot): void {
+  // Parser completion alone cannot show that the canvas belongs to the new
+  // leaf. xterm fires onRender after drawing, in the same frame as the paint.
+  cancelPendingUnhide(slot);
+  const finish = () => {
+    cancelPendingUnhide(slot);
+    slot.host.style.visibility = "";
+    scheduleSlotImeAnchorSync(slot);
+    scheduleSlotCursorOverlaySync(slot);
+    const leafId = slot.currentLeafId;
+    if (leafId !== null && adapter?.isLeafFocused(leafId)) slot.term.focus();
+  };
+  const render = slot.term.onRender(finish);
+  const deadline = setTimeout(finish, 120);
+  slot.pendingReveal = { dispose: render.dispose, deadline };
+  slot.term.refresh(0, slot.term.rows - 1);
 }
 
 function cancelPendingUnhide(slot: Slot): void {
-  if (slot.unhideRaf !== null) {
-    cancelAnimationFrame(slot.unhideRaf);
-    slot.unhideRaf = null;
-  }
+  if (!slot.pendingReveal) return;
+  slot.pendingReveal.dispose();
+  clearTimeout(slot.pendingReveal.deadline);
+  slot.pendingReveal = null;
 }
 
 function bindSlotImeAnchorSync(slot: Slot): void {
@@ -1098,29 +1077,42 @@ function cancelSlotImeAnchorSync(slot: Slot): void {
 }
 
 function bindSlotCursorControlInterceptors(slot: Slot): void {
-  const colorDisposable = slot.term.parser.registerOscHandler(12, (data) => {
-    if (data.trim() === "?" && shouldSuppressNativeCursor(cursorAnimation)) {
-      const leafId = slot.currentLeafId ?? slot.retainedLeafId;
-      const bridge = leafId === null ? null : adapter?.resolveLeaf(leafId);
-      if (!bridge) return false;
-      const theme = buildTerminalTheme();
-      bridge.writeToPty(
-        formatOscColorReply(
-          12,
-          theme.cursor ?? theme.foreground ?? "rgb(255, 255, 255)",
-        ),
-      );
+  const setColor = slot.term.parser.registerOscHandler(12, (data) => {
+    if (data === "?" && slot.maskedCursor) {
+      const leaf = slot.currentLeafId ?? slot.retainedLeafId;
+      if (leaf !== null) {
+        adapter
+          ?.resolveLeaf(leaf)
+          ?.writeToPty(formatOscColorReply(12, slot.maskedCursor.cursor.css));
+      }
       return true;
     }
-    return shouldInterceptTerminalCursorColor(cursorAnimation, data);
+    if (data !== "?") {
+      setSlotNativeCursorSuppressed(slot, false);
+      slot.customCursorColor = true;
+    }
+    return false;
   });
-  const styleDisposable = slot.term.parser.registerCsiHandler(
-    { intermediates: " ", final: "q" },
-    () => shouldInterceptTerminalCursorStyle(cursorAnimation),
+  const resetColor = slot.term.parser.registerOscHandler(112, () => {
+    setSlotNativeCursorSuppressed(slot, false);
+    slot.customCursorColor = false;
+    return false;
+  });
+  // xterm 6 answers DECRQSS from the preference even after parsing DECSCUSR.
+  const queryStyle = slot.term.parser.registerDcsHandler(
+    { intermediates: "$", final: "q" },
+    (data) => {
+      const style = explicitCursorStyle(slot.term);
+      const leaf = slot.currentLeafId ?? slot.retainedLeafId;
+      if (data !== " q" || style === undefined || leaf === null) return false;
+      adapter?.resolveLeaf(leaf)?.writeToPty(`\x1bP1$r${style} q\x1b\\`);
+      return true;
+    },
   );
   slot.cursorDisposers.push(
-    () => colorDisposable.dispose(),
-    () => styleDisposable.dispose(),
+    () => setColor.dispose(),
+    () => resetColor.dispose(),
+    () => queryStyle.dispose(),
   );
 }
 
@@ -1141,8 +1133,13 @@ function bindSlotCursorOverlaySync(slot: Slot): void {
 
 function syncSlotCursorOverlay(slot: Slot): void {
   const strategy = getTerminalCursorRenderStrategy(cursorAnimation);
-  const overlayStrategy = strategy === "overlay";
+  const overlayStrategy =
+    strategy === "overlay" && !cursorModes(slot.term)?.cursorStyle;
   const hasOwner = slot.currentLeafId !== null || slot.retainedLeafId !== null;
+  const inactiveStyle = overlayStrategy ? "none" : "outline";
+  if (slot.term.options.cursorInactiveStyle !== inactiveStyle) {
+    slot.term.options.cursorInactiveStyle = inactiveStyle;
+  }
   setSlotNativeCursorSuppressed(slot, overlayStrategy && hasOwner);
 
   if (!overlayStrategy || !hasOwner) {
@@ -1159,7 +1156,7 @@ function syncSlotCursorOverlay(slot: Slot): void {
       hasLiveLeaf: leafId !== null,
       parked: slot.parked,
       windowActive,
-      cursorVisible: true,
+      cursorVisible: !isXtermCursorHidden(slot.term),
       hostVisible: slot.host.style.visibility !== "hidden",
     })
   ) {
@@ -1173,25 +1170,9 @@ function syncSlotCursorOverlay(slot: Slot): void {
   const alternateScreen = isAltScreen(slot);
   const visualCursor = resolveSlotVisualCursor(slot);
   if (!visualCursor) {
-    if (
-      isXtermCursorHidden(slot.term) &&
-      shouldHoldTerminalCursorMotionForHiddenCursor({
-        preference: cursorSmoothCaretAnimation,
-        previous: slot.cursorOverlayLastGrid,
-        explicit: explicitMotion,
-        alternateScreen,
-        composing: slot.imeComposing,
-        reducedMotion,
-        suppressed: suppressedMotion,
-      }) &&
-      holdSlotCursorOverlayDuringHiddenCursor(slot)
-    ) {
-      return;
-    }
     hideSlotCursorOverlay(slot);
     return;
   }
-  cancelSlotCursorOverlayHiddenGrace(slot);
 
   const screen = slot.term.element?.querySelector<HTMLElement>(".xterm-screen");
   if (!screen?.isConnected) {
@@ -1262,6 +1243,11 @@ function syncSlotCursorOverlay(slot: Slot): void {
   );
   const overlay = ensureSlotCursorOverlay(slot, screen);
   const visual = ensureSlotCursorOverlayVisual(slot, overlay);
+  setOverlayStyle(
+    visual.style,
+    "background",
+    slot.maskedCursor?.cursor.css ?? "var(--terminal-cursor)",
+  );
   const overlayClassName = [
     "kite-terminal-cursor-overlay",
     useMotionClass ? "kite-terminal-cursor-overlay-motion" : "",
@@ -1306,84 +1292,15 @@ type SlotVisualCursor = {
 
 function resolveSlotVisualCursor(slot: Slot): SlotVisualCursor | null {
   const buffer = slot.term.buffer.active;
-  if (!isXtermCursorHidden(slot.term)) {
-    const cursor = resolveTerminalCursorViewportPosition({
-      cols: slot.term.cols,
-      rows: slot.term.rows,
-      cursorX: buffer.cursorX,
-      cursorY: buffer.cursorY,
-      baseY: buffer.baseY,
-      viewportY: buffer.viewportY,
-    });
-    // The reported cursor is authoritative here, so a previously inferred
-    // position is meaningless once the cursor reappears.
-    slot.cursorFallbackGrid = null;
-    return cursor
-      ? slotVisualCursor(slot, cursor.cursorX, cursor.cursorY)
-      : null;
-  }
-  if (buffer.type !== "normal") return null;
-
-  // The terminal cursor is hidden: an agent TUI draws its own as an isolated
-  // inverse cell. Resolve the scan to a single best candidate (instead of
-  // bailing on ambiguity) and let the hysteresis keep the overlay still while
-  // the TUI redraws around it.
-  const scanned = findVisibleCursorCell({
-    buffer,
+  const cursor = resolveTerminalCursorViewportPosition({
     cols: slot.term.cols,
     rows: slot.term.rows,
-    requireInverse: true,
-    allowAmbiguous: true,
+    cursorX: buffer.cursorX,
+    cursorY: buffer.cursorY,
+    baseY: buffer.baseY,
+    viewportY: buffer.viewportY,
   });
-  const candidate = scanned
-    ? { cursorX: scanned.cursorX, cursorY: scanned.cursorY }
-    : null;
-
-  const now = cursorNow();
-  const decision = resolveTerminalCursorFallback({
-    candidate,
-    previous: slot.cursorFallbackGrid,
-    previousCellCursorLike: slotCursorCellInverse(slot, slot.cursorFallbackGrid),
-    inputRecent: now <= slot.cursorMotionIntentUntil || slot.imeComposing,
-    refreshDue:
-      slot.cursorFallbackAt === 0 ||
-      now - slot.cursorFallbackAt > TERMINAL_CURSOR_FALLBACK_REFRESH_MS,
-  });
-  return applyFallbackDecision(slot, decision, now);
-}
-
-function applyFallbackDecision(
-  slot: Slot,
-  decision: TerminalCursorFallbackDecision,
-  now: number,
-): SlotVisualCursor | null {
-  if (decision.kind === "hide") {
-    slot.cursorFallbackGrid = null;
-    slot.cursorFallbackAt = now;
-    return null;
-  }
-  if (decision.kind === "move") {
-    slot.cursorFallbackGrid = decision.position;
-    slot.cursorFallbackAt = now;
-  }
-  return slotVisualCursor(
-    slot,
-    decision.position.cursorX,
-    decision.position.cursorY,
-  );
-}
-
-// The inferred cursor only ever points at an inverse cell, so that is also the
-// test for "is the inferred position still where the TUI draws its cursor".
-function slotCursorCellInverse(
-  slot: Slot,
-  pos: TerminalCursorGridPosition | null,
-): boolean {
-  if (!pos) return false;
-  const buffer = slot.term.buffer.active;
-  const line = buffer.getLine(buffer.viewportY + pos.cursorY);
-  const cell = line?.getCell(pos.cursorX);
-  return !!cell && cell.getWidth() > 0 && cell.isInverse() !== 0;
+  return cursor ? slotVisualCursor(slot, cursor.cursorX, cursor.cursorY) : null;
 }
 
 function slotVisualCursor(
@@ -1503,55 +1420,23 @@ function hideSlotCursorOverlayMask(slot: Slot): void {
 }
 
 function hideSlotCursorOverlay(slot: Slot): void {
-  cancelSlotCursorOverlayHiddenGrace(slot);
   cancelSlotCursorOverlayMotionEnd(slot);
   if (slot.cursorOverlay) {
     slot.cursorOverlay.style.display = "none";
     slot.cursorOverlay.style.willChange = "";
   }
   slot.cursorOverlayLastGrid = null;
-  slot.cursorFallbackGrid = null;
   hideSlotCursorOverlayMask(slot);
 }
 
 function disposeSlotCursorOverlay(slot: Slot): void {
   cancelSlotCursorOverlaySync(slot);
-  cancelSlotCursorOverlayHiddenGrace(slot);
   cancelSlotCursorOverlayMotionEnd(slot);
   slot.cursorOverlay?.remove();
   slot.cursorOverlay = null;
   slot.cursorOverlayVisual = null;
   slot.cursorOverlayMask?.remove();
   slot.cursorOverlayMask = null;
-  slot.host.classList.remove("kite-terminal-overlay-cursor-active");
-}
-
-function holdSlotCursorOverlayDuringHiddenCursor(slot: Slot): boolean {
-  const overlay = slot.cursorOverlay;
-  if (!overlay?.isConnected || overlay.style.display !== "block") {
-    return false;
-  }
-  hideSlotCursorOverlayMask(slot);
-  scheduleSlotCursorOverlayHiddenGrace(slot);
-  return true;
-}
-
-function scheduleSlotCursorOverlayHiddenGrace(slot: Slot): void {
-  if (slot.cursorOverlayHiddenTimer !== null) return;
-  slot.cursorOverlayHiddenTimer = setTimeout(() => {
-    slot.cursorOverlayHiddenTimer = null;
-    if (isXtermCursorHidden(slot.term)) {
-      hideSlotCursorOverlay(slot);
-      return;
-    }
-    scheduleSlotCursorOverlaySync(slot);
-  }, TERMINAL_CURSOR_MOTION_HIDDEN_GRACE_MS);
-}
-
-function cancelSlotCursorOverlayHiddenGrace(slot: Slot): void {
-  if (slot.cursorOverlayHiddenTimer === null) return;
-  clearTimeout(slot.cursorOverlayHiddenTimer);
-  slot.cursorOverlayHiddenTimer = null;
 }
 
 function scheduleSlotCursorOverlayMotionEnd(slot: Slot): void {
@@ -1583,11 +1468,8 @@ function suppressSlotCursorMotion(slot: Slot): void {
 }
 
 function resetSlotCursorMotion(slot: Slot): void {
-  cancelSlotCursorOverlayHiddenGrace(slot);
   cancelSlotCursorOverlayMotionEnd(slot);
   slot.cursorOverlayLastGrid = null;
-  slot.cursorFallbackGrid = null;
-  slot.cursorFallbackAt = 0;
   slot.cursorMotionIntentUntil = 0;
   slot.cursorMotionSuppressUntil =
     cursorNow() + TERMINAL_CURSOR_MOTION_SUPPRESS_MS;
@@ -1600,16 +1482,28 @@ export function resetSlotCursorVisibility(slot: Slot): void {
 }
 
 function setSlotNativeCursorSuppressed(slot: Slot, suppressed: boolean): void {
+  if (suppressed === !!slot.maskedCursor) return;
+  const theme = (slot.term as TerminalCursorInternals)._core?._themeService;
+  if (!theme) return;
+  const saved = slot.maskedCursor;
+  slot.maskedCursor = suppressed
+    ? { cursor: theme.colors.cursor, cursorAccent: theme.colors.cursorAccent }
+    : null;
   slot.host.classList.toggle("kite-terminal-overlay-cursor-active", suppressed);
-
-  if (suppressed) {
-    slot.cursorNativeSuppressed = true;
-    return;
-  }
-
-  if (!slot.cursorNativeSuppressed) return;
-  slot.cursorNativeSuppressed = false;
+  // WebGL draws its cursor on the text canvas. Change just its two colors so
+  // handing rendering back to the application preserves the live ANSI palette.
+  theme.modifyColors((colors) => {
+    colors.cursor = saved?.cursor ?? colors.background;
+    colors.cursorAccent = saved?.cursorAccent ?? colors.background;
+  });
 }
+
+type XtermColor = { css: string; rgba: number };
+type CursorColors = {
+  background: XtermColor;
+  cursor: XtermColor;
+  cursorAccent: XtermColor;
+};
 
 type TerminalCursorInternals = Terminal & {
   _core?: {
@@ -1621,9 +1515,8 @@ type TerminalCursorInternals = Terminal & {
       isCursorHidden?: boolean;
     };
     _themeService?: {
-      colors?: {
-        ansi?: { css?: string }[];
-      };
+      colors: CursorColors & { ansi?: { css?: string }[] };
+      modifyColors: (update: (colors: CursorColors) => void) => void;
     };
   };
 };
@@ -1635,12 +1528,21 @@ function isXtermCursorHidden(term: Terminal): boolean {
   );
 }
 
-export function clearXtermCursorStyleOverride(term: Terminal): void {
-  const modes = (term as TerminalCursorInternals)._core?.coreService
-    ?.decPrivateModes;
-  if (!modes) return;
-  modes.cursorStyle = undefined;
-  modes.cursorBlink = undefined;
+function cursorModes(term: Terminal) {
+  return (term as TerminalCursorInternals)._core?.coreService?.decPrivateModes;
+}
+
+function explicitCursorStyle(term: Terminal): number | undefined {
+  const modes = cursorModes(term);
+  if (!modes?.cursorStyle) return undefined;
+  const steady = { block: 2, underline: 4, bar: 6 }[modes.cursorStyle];
+  return steady - (modes.cursorBlink ? 1 : 0);
+}
+
+export function serializeCursorModes(term: Terminal): string {
+  const visibility = isXtermCursorHidden(term) ? "\x1b[?25l" : "\x1b[?25h";
+  const style = explicitCursorStyle(term);
+  return style === undefined ? visibility : `${visibility}\x1b[${style} q`;
 }
 
 function xtermPaletteColor(term: Terminal, index: number): string | null {
@@ -1668,17 +1570,8 @@ function rewireSlot(slot: Slot, p: AcquireParams): void {
     p.container.appendChild(slot.host);
   }
   setupResizeObserver(slot, p);
-  slot.fitAddon.fit();
-  syncSlotImeAnchor(slot);
-  resetSlotCursorMotion(slot);
+  refitSlot(slot);
   applyCursorRenderingOnSlot(slot, adapter?.isLeafFocused(p.leafId) ?? false);
-  slot.lastW = p.container.clientWidth;
-  slot.lastH = p.container.clientHeight;
-  if (slot.term.cols !== p.cols || slot.term.rows !== p.rows) {
-    adapter?.resolveLeaf(p.leafId)?.resizePty(slot.term.cols, slot.term.rows);
-  }
-  slot.lastCols = slot.term.cols;
-  slot.lastRows = slot.term.rows;
 }
 
 function setupResizeObserver(slot: Slot, p: AcquireParams): void {
@@ -1692,19 +1585,16 @@ function setupResizeObserver(slot: Slot, p: AcquireParams): void {
   const flushPty = () => {
     slot.ptyTimer = null;
     if (slot.currentLeafId !== p.leafId) return;
-    if (slot.term.cols === slot.lastCols && slot.term.rows === slot.lastRows)
-      return;
-    slot.lastCols = slot.term.cols;
-    slot.lastRows = slot.term.rows;
-    adapter?.resolveLeaf(p.leafId)?.resizePty(slot.lastCols, slot.lastRows);
+    syncPtyDimensions(slot);
   };
 
   slot.observer = new ResizeObserver(() => {
-    if (slot.parked) return;
+    if (slot.parked || slot.restoring) return;
     if (slot.fitTimer) clearTimeout(slot.fitTimer);
     slot.fitTimer = setTimeout(() => {
       slot.fitTimer = null;
-      if (slot.currentLeafId !== p.leafId || slot.parked) return;
+      if (slot.currentLeafId !== p.leafId || slot.parked || slot.restoring)
+        return;
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (w === slot.lastW && h === slot.lastH) return;
@@ -1725,7 +1615,6 @@ type SerializeOutput = {
   snapshot: string | null;
   cols: number;
   rows: number;
-  altScreen: boolean;
 };
 
 export type ReleaseOutput = { cols: number; rows: number };
@@ -1733,6 +1622,7 @@ export type ReleaseOutput = { cols: number; rows: number };
 export function releaseSlot(leafId: number): ReleaseOutput | null {
   const slot = slots.find((s) => s.currentLeafId === leafId);
   if (!slot) return null;
+  if (!slot.restoring) syncPtyDimensions(slot);
   detachSlotFromLeaf(slot, true);
   return { cols: slot.term.cols, rows: slot.term.rows };
 }
@@ -1746,7 +1636,14 @@ function serializeSlot(slot: Slot): SerializeOutput {
     );
     snapshot =
       slot.serializeAddon.serialize({ scrollback: cap }) +
-      serializeTerminalMouseEncoding(slot.term);
+      serializeTerminalMouseEncoding(slot.term) +
+      serializeCursorModes(slot.term);
+    const color =
+      slot.maskedCursor?.cursor ??
+      (slot.term as TerminalCursorInternals)._core?._themeService?.colors
+        .cursor;
+    if (slot.customCursorColor && color)
+      snapshot += formatOscColorReply(12, color.css);
   } catch (e) {
     console.warn("[kite] serialize failed:", e);
   }
@@ -1754,7 +1651,6 @@ function serializeSlot(slot: Slot): SerializeOutput {
     snapshot,
     cols: slot.term.cols,
     rows: slot.term.rows,
-    altScreen: isAltScreen(slot),
   };
 }
 
@@ -1782,7 +1678,6 @@ function detachSlotFromLeaf(slot: Slot, retain: boolean): void {
   resetSlotImeComposition(slot);
   cancelSlotCursorOverlaySync(slot);
   disposeSlotCursorOverlay(slot);
-  slot.host.style.visibility = "";
 
   slot.currentLeafId = null;
   syncSlotCursorOverlay(slot);
@@ -1816,7 +1711,10 @@ function scheduleWebglReap(slot: Slot): void {
   if (!slot.webglAddon) return;
   slot.webglReapTimer = setTimeout(() => {
     slot.webglReapTimer = null;
-    if (slot.currentLeafId === null || slot.parked) disposeSlotWebgl(slot);
+    if (slot.currentLeafId === null || slot.parked) {
+      disposeSlotWebgl(slot);
+      slot.lastW = -1;
+    }
   }, WEBGL_REAP_GRACE_MS);
 }
 
@@ -1849,6 +1747,10 @@ function reapIdleSlot(slot: Slot): void {
   idle.sort((a, b) => a.lastUsedAt - b.lastUsedAt);
   const surplus = idle.slice(0, idle.length - IDLE_SLOTS_KEEP_WARM);
   if (!surplus.includes(slot)) return;
+  if (slot.pendingTerminalWrites || slot.restoring) {
+    scheduleSlotReap(slot);
+    return;
+  }
   if (slot.retainedLeafId !== null) {
     adapter?.storeSnapshot(slot.retainedLeafId, serializeSlot(slot));
   }
@@ -1856,6 +1758,10 @@ function reapIdleSlot(slot: Slot): void {
 }
 
 function disposeSlot(slot: Slot): void {
+  slot.disposeConptyDomWidths?.();
+  slot.binding++;
+  slot.currentLeafId = null;
+  slot.retainedLeafId = null;
   cancelSlotReap(slot);
   cancelWebglReap(slot);
   cancelPendingUnhide(slot);
@@ -1909,29 +1815,27 @@ const WEBGL_REAP_GRACE_MS = 30_000;
 const SLOT_REAP_GRACE_MS = 45_000;
 const IDLE_SLOTS_KEEP_WARM = 1;
 
-function attachWebgl(slot: Slot): void {
-  if (slot.webglAddon || slot.parked || !slot.term.element) return;
-  if (!usePreferencesStore.getState().terminalWebglEnabled) return;
+function attachWebgl(slot: Slot): boolean {
+  if (slot.webglAddon || slot.parked || !slot.term.element) return false;
+  if (!usePreferencesStore.getState().terminalWebglEnabled) return false;
   const elem = slot.term.element;
   const before = new Set<HTMLCanvasElement>(
     elem.querySelectorAll<HTMLCanvasElement>("canvas"),
   );
   try {
     const webgl = new WebglAddon();
-    webgl.onContextLoss(() => {
-      const cur = slot.webglAddon;
-      if (cur === webgl) {
-        slot.webglAddon = null;
-        slot.webglCanvases = [];
-      }
-      try {
-        webgl.dispose();
-      } catch {}
+    const recover = () => {
+      if (slot.webglAddon !== webgl) return;
+      const binding = slot.binding;
+      disposeSlotWebgl(slot);
+      refitSlot(slot);
+      if (slot.currentLeafId === null || slot.parked) return;
+      slot.term.refresh(0, slot.term.rows - 1);
       // Recovery: WebKit may transiently lose contexts on sleep/wake or GPU
       // reset; without re-attach the slot would silently fall back to DOM
       // forever. Defer past WebKit's reset window before retrying.
       setTimeout(() => {
-        if (slot.webglAddon || slot.currentLeafId === null || slot.parked)
+        if (slot.binding !== binding || slot.webglAddon || slot.currentLeafId === null || slot.parked)
           return;
         if (!usePreferencesStore.getState().terminalWebglEnabled) return;
         attachWebgl(slot);
@@ -1941,21 +1845,35 @@ function attachWebgl(slot: Slot): void {
           } catch {}
         }
       }, WEBGL_RECOVERY_DELAY_MS);
-    });
+    };
+    webgl.onContextLoss(recover);
     slot.term.loadAddon(webgl);
     const after = elem.querySelectorAll<HTMLCanvasElement>("canvas");
     const added: HTMLCanvasElement[] = [];
     for (const c of after) if (!before.has(c)) added.push(c);
     slot.webglAddon = webgl;
     slot.webglCanvases = added;
+    // The addon waits three seconds for driver recovery. Keep the live grid
+    // visible through DOM rendering while the GPU is unavailable.
+    const lost = () => queueMicrotask(recover);
+    for (const canvas of added) canvas.addEventListener("webglcontextlost", lost);
+    slot.removeContextLossListener = () => {
+      for (const canvas of added) canvas.removeEventListener("webglcontextlost", lost);
+    };
+    refitSlot(slot);
+    return true;
   } catch (e) {
     console.warn("[kite-webgl] unavailable:", e);
+    return false;
   }
 }
 
 function disposeSlotWebgl(slot: Slot): void {
   if (!slot.webglAddon) return;
   const addon = slot.webglAddon;
+  slot.webglAddon = null;
+  slot.removeContextLossListener?.();
+  slot.removeContextLossListener = null;
   for (const canvas of slot.webglCanvases) releaseCanvasContext(canvas);
   slot.webglCanvases = [];
   try {
@@ -1980,7 +1898,6 @@ function disposeSlotWebgl(slot: Slot): void {
       addon as unknown as { _renderer?: unknown; _renderService?: unknown }
     )._renderService = null;
   } catch {}
-  slot.webglAddon = null;
 }
 
 function releaseCanvasContext(canvas: HTMLCanvasElement): void {
@@ -2020,7 +1937,7 @@ export function applyWebglPreference(enabled: boolean): void {
     } else if (slot.webglAddon) {
       cancelWebglReap(slot);
       disposeSlotWebgl(slot);
-      scheduleSlotCursorOverlaySync(slot);
+      refitSlot(slot);
     }
   }
 }
@@ -2028,7 +1945,7 @@ export function applyWebglPreference(enabled: boolean): void {
 // Parked and retained slots can't be measured (display:none); poison lastW
 // so the refit happens on unpark/rebind instead.
 function refitSlot(slot: Slot): void {
-  if (slot.parked || slot.currentLeafId === null) {
+  if (slot.parked || slot.currentLeafId === null || slot.restoring) {
     slot.lastW = -1;
     return;
   }
@@ -2036,6 +1953,15 @@ function refitSlot(slot: Slot): void {
   syncSlotImeAnchor(slot);
   resetSlotCursorMotion(slot);
   scheduleSlotCursorOverlaySync(slot);
+  slot.lastW = slot.host.parentElement?.clientWidth ?? -1;
+  slot.lastH = slot.host.parentElement?.clientHeight ?? -1;
+  syncPtyDimensions(slot);
+}
+
+function syncPtyDimensions(slot: Slot): void {
+  if (slot.currentLeafId === null) return;
+  if (slot.lastCols === slot.term.cols && slot.lastRows === slot.term.rows)
+    return;
   slot.lastCols = slot.term.cols;
   slot.lastRows = slot.term.rows;
   adapter
@@ -2092,8 +2018,10 @@ export function applyScrollback(value: number): void {
 }
 
 export function applyTheme(): void {
-  const theme = terminalThemeForCursorAnimation(cursorAnimation);
+  const theme = buildTerminalTheme();
   for (const slot of slots) {
+    setSlotNativeCursorSuppressed(slot, false);
+    slot.customCursorColor = false;
     slot.term.options.theme = theme;
     scheduleSlotImeAnchorSync(slot);
     scheduleSlotCursorOverlaySync(slot);
@@ -2120,14 +2048,6 @@ export function applyCursorPreferences(
   width: TerminalCursorWidth,
   smoothCaretAnimation: TerminalCursorSmoothCaretAnimation,
 ): void {
-  const previousStrategy = getTerminalCursorRenderStrategy(cursorAnimation);
-  const nextStrategy = getTerminalCursorRenderStrategy(animation);
-  const enteringOverlay =
-    previousStrategy !== nextStrategy && nextStrategy === "overlay";
-  const theme =
-    previousStrategy === nextStrategy
-      ? null
-      : terminalThemeForCursorAnimation(animation);
   const nativeShape = resolveTerminalNativeCursorShape(animation, shape);
   const nativeWidth = resolveTerminalNativeCursorWidth(animation, width);
   cursorShape = shape;
@@ -2135,12 +2055,6 @@ export function applyCursorPreferences(
   cursorWidth = width;
   cursorSmoothCaretAnimation = smoothCaretAnimation;
   for (const slot of slots) {
-    if (enteringOverlay) {
-      clearXtermCursorStyleOverride(slot.term);
-    }
-    if (theme) {
-      slot.term.options.theme = theme;
-    }
     if (slot.term.options.cursorStyle !== nativeShape) {
       slot.term.options.cursorStyle = nativeShape;
     }
@@ -2166,10 +2080,6 @@ function applyCursorRenderingOnSlot(slot: Slot, focused: boolean): void {
   if (slot.term.options.cursorBlink !== desiredBlink) {
     slot.term.options.cursorBlink = desiredBlink;
   }
-  const inactiveStyle = overlayStrategy ? "none" : "outline";
-  if (slot.term.options.cursorInactiveStyle !== inactiveStyle) {
-    slot.term.options.cursorInactiveStyle = inactiveStyle;
-  }
   syncSlotCursorOverlay(slot);
 }
 
@@ -2194,12 +2104,14 @@ export function refreshLeafSlot(leafId: number): void {
   if (!slot) return;
   cancelWebglReap(slot);
   unparkSlotHost(slot);
+  if (!slot.restoring && slot.host.style.visibility === "hidden") revealAfterPaint(slot);
   if (usePreferencesStore.getState().terminalWebglEnabled && !slot.webglAddon) {
     attachWebgl(slot);
   }
   // The observer skips parked slots; catch up on container resizes here.
   const container = slot.host.parentElement;
   if (
+    !slot.restoring &&
     container &&
     (container.clientWidth !== slot.lastW ||
       container.clientHeight !== slot.lastH)
@@ -2207,11 +2119,7 @@ export function refreshLeafSlot(leafId: number): void {
     slot.lastW = container.clientWidth;
     slot.lastH = container.clientHeight;
     slot.fitAddon.fit();
-    if (slot.term.cols !== slot.lastCols || slot.term.rows !== slot.lastRows) {
-      slot.lastCols = slot.term.cols;
-      slot.lastRows = slot.term.rows;
-      adapter?.resolveLeaf(leafId)?.resizePty(slot.lastCols, slot.lastRows);
-    }
+    syncPtyDimensions(slot);
   }
   try {
     slot.term.refresh(0, slot.term.rows - 1);
@@ -2242,7 +2150,9 @@ export function discardRetainedSlot(leafId: number): void {
 export function getLiveSlotForLeaf(leafId: number): Slot | null {
   return (
     slots.find(
-      (s) => s.currentLeafId === leafId || s.retainedLeafId === leafId,
+      (s) =>
+        !s.drainingForEviction &&
+        (s.currentLeafId === leafId || s.retainedLeafId === leafId),
     ) ?? null
   );
 }

@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { encodePtyInput, type PtyInput } from "./ptyInput";
+import type { TerminalUnicodeProfile } from "./terminalUnicode";
 import {
   traceTerminalWheel,
   wheelDiagnosticsEnabled,
@@ -8,6 +9,7 @@ import {
 
 export type PtyHandlers = {
   onData: (bytes: Uint8Array) => void;
+  onTextMeasurement?: (profile: TerminalUnicodeProfile) => void;
   onExit?: (code: number) => void;
 };
 
@@ -28,8 +30,8 @@ export async function openPty(
   shell?: string,
   themeMode?: TerminalThemeMode,
 ): Promise<PtySession> {
-  // Raw bytes — no base64/JSON round-trip; messages arrive as ArrayBuffer.
-  const onData = new Channel<ArrayBuffer>();
+  // The requested width header precedes all raw bytes on this same channel.
+  const onData = new Channel<ArrayBuffer | { textMeasurement: string }>();
   const onExit = new Channel<number>();
 
   let released = false;
@@ -41,7 +43,20 @@ export async function openPty(
     onExit.onmessage = noop;
   };
 
-  onData.onmessage = (buf) => handlers.onData(new Uint8Array(buf));
+  onData.onmessage = (message) => {
+    if ("textMeasurement" in message) {
+      const profile = message.textMeasurement;
+      if (
+        profile === "conpty-console" ||
+        profile === "openconsole-graphemes" ||
+        profile === "openconsole-console"
+      ) {
+        handlers.onTextMeasurement?.(profile);
+      }
+      return;
+    }
+    handlers.onData(new Uint8Array(message));
+  };
   onExit.onmessage = (code) => {
     handlers.onExit?.(code);
     releaseHandlers();
@@ -53,6 +68,7 @@ export async function openPty(
     cwd: cwd ?? null,
     shell: shell ?? null,
     themeMode: themeMode ?? null,
+    reportTextMeasurement: !!handlers.onTextMeasurement,
     onData,
     onExit,
   });

@@ -5,17 +5,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DormantRing } from "./dormantRing";
 import {
-  createShellIntegrationState,
-  registerCwdHandler,
+  parseCommandMarker,
+  parseOsc7,
+  parseOscActivity,
   registerOsc52ClipboardHandler,
-  registerOscNotificationHandler,
-  registerPromptTracker,
   registerThemeQueryHandler,
-  type CommandMarkerInfo,
 } from "./osc-handlers";
 import { openPty, type PtySession, type TerminalThemeMode } from "./pty-bridge";
+import { PtyEventParser, type PtyOutputControl } from "./ptyEventParser";
+import { completePtyOutputLength } from "./ptyOutputBoundary";
 import { PendingPtyInput, type PtyInput } from "./ptyInput";
-import { emitTerminalActivity } from "./terminalActivity";
 import {
   acquireSlot,
   applyCursorPreferences,
@@ -29,6 +28,7 @@ import {
   configureRendererPool,
   discardRetainedSlot,
   disposeLeafSlot,
+  applyLeafTextMeasurement,
   focusSlot,
   getLiveSlotForLeaf,
   getSlotForLeaf,
@@ -42,6 +42,8 @@ import {
   setSlotFocused,
   writeToSlot,
 } from "./rendererPool";
+import { emitTerminalActivity } from "./terminalActivity";
+import type { TerminalUnicodeProfile } from "./terminalUnicode";
 
 type Callbacks = {
   onExit?: (code: number) => void;
@@ -49,12 +51,21 @@ type Callbacks = {
   onFirstData?: () => void;
 };
 
+type RunningCommand = {
+  startedAt: number;
+  cwd?: string;
+  cmdline?: string;
+};
+
 type Session = {
+  textMeasurement: TerminalUnicodeProfile;
   pty: PtySession | null;
   ptyOpening: boolean;
   initialCwd: string | undefined;
   /** Per-leaf shell choice (an enumerated shell id, e.g. "wsl:Ubuntu"). */
   shell: string | undefined;
+  requestedShell: string | null | undefined;
+  spawnCwd: string | undefined;
   lastCwd: string | null;
   pendingExit: number | null;
   shellExited: boolean;
@@ -69,25 +80,30 @@ type Session = {
   snapshot: string | null;
   dormantRing: DormantRing;
   pendingInput: PendingPtyInput;
+  pendingOutput: Uint8Array | null;
   hasSlot: boolean;
   themeMode: TerminalThemeMode;
-  // True if the slot was in alt-screen mode (TUI like vim, htop, dofek)
-  // at the most recent release. Read once on the next bind to trigger a
-  // SIGWINCH-driven repaint instead of replaying dormant bytes.
-  altScreenAtRelease: boolean;
-  // OSC 133 C..D window: a foreground process owns
-  // the terminal, so the leaf must keep its live grid while hidden.
-  commandRunning: boolean;
-  /** Wall-clock start of the running command, for finish notifications. */
-  commandStartedAt: number | null;
-  /** Command line reported by the running command's OSC 133 C, when known. */
-  lastCmdline: string | undefined;
+  bindRetry: number | null;
+  outputParser: PtyEventParser | null;
+  // OSC 133 B closes the cwd gate before C signals actual execution.
+  inCommand: boolean;
+  command: RunningCommand | null;
+  hasProgress: boolean;
   hiddenReleaseTimer: ReturnType<typeof setTimeout> | null;
   started: boolean;
   spawnFailed: boolean;
 };
 
 const sessions = new Map<number, Session>();
+
+/** The current directory and startup shell, even if the pane is detached. */
+export function getLeafShellAndCwd(leafId: number) {
+  const session = sessions.get(leafId);
+  return {
+    cwd: session?.lastCwd ?? session?.spawnCwd,
+    shell: session?.requestedShell,
+  };
+}
 
 function writeToSession(leafId: number, data: PtyInput): boolean {
   const s = sessions.get(leafId);
@@ -118,38 +134,48 @@ export function clearFocusedTerminal(): boolean {
 }
 
 function leafBusy(s: Session): boolean {
-  return s.commandRunning;
+  return s.command !== null;
 }
 
-/**
- * Flip a leaf's command-running flag and fan the change out on the activity
- * bus. Every writer goes through here so the flag and the tab indicator can
- * never disagree, including when a live command is torn down (shell exit,
- * respawn, pane dispose) instead of finishing normally. Teardown paths pass
- * no info: only the OSC 133 D path carries an exit status.
- */
-function setCommandRunning(
+function endLeafCommand(
   leafId: number,
   s: Session,
-  running: boolean,
-  info?: CommandMarkerInfo,
+  exitCode?: number | null,
 ): boolean {
-  if (s.commandRunning === running) return false;
-  s.commandRunning = running;
-  if (running) {
-    s.commandStartedAt = Date.now();
-    s.lastCmdline = info?.cmdline;
-  } else {
-    s.commandStartedAt = null;
-  }
+  const command = s.command;
+  if (command === null) return false;
+  s.command = null;
+  const durationMs = Math.round(performance.now() - command.startedAt);
   emitTerminalActivity({
     leafId,
     kind: "commandState",
-    running,
-    ...(running && info?.cmdline && { cmdline: info.cmdline }),
-    ...(!running && info && "exitCode" in info && { exitCode: info.exitCode }),
+    running: false,
+    ...(exitCode !== undefined && { exitCode }),
   });
+  if (exitCode !== undefined) {
+    emitTerminalActivity({
+      leafId,
+      kind: "commandFinished",
+      exitCode,
+      durationMs,
+      ...(command.cmdline && { cmdline: command.cmdline }),
+      ...(command.cwd && { cwd: command.cwd }),
+    });
+  }
   return true;
+}
+
+function clearProgress(leafId: number, s: Session): void {
+  if (!s.hasProgress) return;
+  s.hasProgress = false;
+  emitTerminalActivity({ leafId, kind: "progress", progress: null });
+}
+
+function clearPtyActivity(leafId: number, s: Session): void {
+  s.outputParser = null;
+  s.inCommand = false;
+  endLeafCommand(leafId, s);
+  clearProgress(leafId, s);
 }
 
 const HIDDEN_RELEASE_DELAY_MS = 300;
@@ -192,39 +218,80 @@ async function leafHasForegroundJob(leafId: number): Promise<boolean> {
   }
 }
 
-function onLeafCommandState(
-  leafId: number,
-  running: boolean,
-  info?: CommandMarkerInfo,
-): void {
-  const s = sessions.get(leafId);
-  if (!s) return;
-  // Read before setCommandRunning clears the timestamp on the finish path.
-  const startedAt = running ? null : s.commandStartedAt;
-  if (!setCommandRunning(leafId, s, running, info)) return;
-  if (!running) {
-    emitTerminalActivity({
-      leafId,
-      kind: "commandFinished",
-      ...(info?.exitCode != null && { exitCode: info.exitCode }),
-      ...(s.lastCmdline && { cmdline: s.lastCmdline }),
-      ...(startedAt !== null && { durationMs: Date.now() - startedAt }),
-    });
-    scheduleHiddenRelease(leafId, s);
-    return;
-  }
+function startLeafCommand(leafId: number, s: Session, cmdline?: string): void {
+  if (s.command !== null) return;
+  const command = {
+    startedAt: performance.now(),
+    cwd: s.lastCwd ?? s.spawnCwd,
+    cmdline,
+  };
+  s.command = command;
+  emitTerminalActivity({
+    leafId,
+    kind: "commandState",
+    running: true,
+    ...(cmdline && { cmdline }),
+  });
   cancelHiddenRelease(s);
-  // A command started in a hidden released leaf (e.g. through an integration):
-  // rebind its retained slot so output parses live instead of filling the
-  // ring. Deferred: this callback fires inside xterm's parse loop and the
-  // rebind touches the same terminal (fit/resize).
+  // Rebind a hidden running leaf on the next tick, after the live chunk
+  // reaches its retained slot or the dormant ring.
   if (!s.visibleNow && !s.hasSlot && s.container && !s.disposed) {
     setTimeout(() => {
       if (s.disposed || s.visibleNow || s.hasSlot || !s.container) return;
-      if (!leafBusy(s)) return;
+      if (s.command !== command) return;
       bindLeafToSlot(leafId, s);
       parkLeafSlot(leafId);
     }, 0);
+  }
+}
+
+function onPtyOutputControl(
+  leafId: number,
+  s: Session,
+  control: PtyOutputControl,
+): void {
+  if (control.kind === "bell") {
+    emitTerminalActivity({ leafId, kind: "bell" });
+    return;
+  }
+  switch (control.code) {
+    case 7: {
+      // OSC 7 from a running command can come from untrusted output.
+      if (s.inCommand) return;
+      const cwd = parseOsc7(control.data);
+      if (cwd && cwd !== s.lastCwd) {
+        s.lastCwd = cwd;
+        s.callbacks.onCwd?.(cwd);
+      }
+      return;
+    }
+    case 133: {
+      const marker = parseCommandMarker(control.data);
+      if (marker === null) return;
+      if (marker.kind === "input" || marker.kind === "start") {
+        s.inCommand = true;
+        if (marker.kind === "start") {
+          startLeafCommand(leafId, s, marker.cmdline);
+        }
+      } else {
+        s.inCommand = false;
+        const exitCode = marker.kind === "end" ? marker.exitCode : undefined;
+        if (endLeafCommand(leafId, s, exitCode)) {
+          scheduleHiddenRelease(leafId, s);
+        }
+        clearProgress(leafId, s);
+      }
+      return;
+    }
+    case 9:
+    case 777: {
+      const activity = parseOscActivity(control.code, control.data);
+      if (activity === null) return;
+      if (activity.kind === "progress") {
+        s.hasProgress = activity.progress !== null;
+      }
+      emitTerminalActivity({ leafId, ...activity });
+    }
   }
 }
 
@@ -256,7 +323,9 @@ configureRendererPool({
         // (possibly two) SIGWINCHes and repaints from scratch.
         pty
           .resize(cols, rows + 1)
-          .then(() => pty.resize(cols, rows))
+          .then(() => {
+            if (s.pty === pty) return pty.resize(s.cols, s.rows);
+          })
           .catch((e) => console.warn("[kite] kickPty failed:", e));
       },
     };
@@ -283,7 +352,6 @@ configureRendererPool({
     s.snapshot = out.snapshot;
     if (out.cols > 0) s.cols = out.cols;
     if (out.rows > 0) s.rows = out.rows;
-    s.altScreenAtRelease = out.altScreen;
   },
 });
 
@@ -297,10 +365,13 @@ function ensureSession(
   if (existing) return existing;
 
   const session: Session = {
+    textMeasurement: "conpty-console",
     pty: null,
     ptyOpening: false,
     initialCwd,
     shell,
+    requestedShell: undefined,
+    spawnCwd: undefined,
     lastCwd: null,
     pendingExit: null,
     shellExited: false,
@@ -315,12 +386,14 @@ function ensureSession(
     snapshot: null,
     dormantRing: new DormantRing(),
     pendingInput: new PendingPtyInput(),
+    pendingOutput: null,
     hasSlot: false,
     themeMode,
-    altScreenAtRelease: false,
-    commandRunning: false,
-    commandStartedAt: null,
-    lastCmdline: undefined,
+    bindRetry: null,
+    outputParser: null,
+    inCommand: false,
+    command: null,
+    hasProgress: false,
     hiddenReleaseTimer: null,
     started: false,
     spawnFailed: false,
@@ -335,14 +408,26 @@ function ensureSession(
   return session;
 }
 
-function deliverPtyBytes(leafId: number, bytes: Uint8Array): void {
-  const s = sessions.get(leafId);
-  if (!s) return;
+function deliverPtyBytes(leafId: number, s: Session, bytes: Uint8Array): void {
   if (!s.started) {
     s.started = true;
     s.callbacks.onFirstData?.();
   }
   emitTerminalActivity({ leafId, kind: "output" });
+  // This is the live ingress. Slot writes also handle snapshots and dormant
+  // ring replay, which already had their activity collected here.
+  s.outputParser?.write(bytes);
+  if (s.disposed) return;
+  if (s.pendingOutput) {
+    const joined = new Uint8Array(s.pendingOutput.length + bytes.length);
+    joined.set(s.pendingOutput);
+    joined.set(bytes, s.pendingOutput.length);
+    bytes = joined;
+  }
+  const end = completePtyOutputLength(bytes);
+  s.pendingOutput = end < bytes.length ? bytes.slice(end) : null;
+  if (end === 0) return;
+  if (s.pendingOutput) bytes = bytes.subarray(0, end);
   // Retained slots keep parsing live (render paused); the ring is only for
   // leaves whose buffer was stolen or never bound.
   const slot = getLiveSlotForLeaf(leafId);
@@ -356,7 +441,7 @@ async function openPtyWithRetry(
   leafId: number,
   s: Session,
   cwd: string | undefined,
-): Promise<PtySession> {
+): Promise<PtySession | null> {
   try {
     return await openPtyForSession(leafId, s, cwd);
   } catch (e) {
@@ -379,6 +464,7 @@ function surfaceSpawnFailure(leafId: number, s: Session, e: unknown): void {
     .slice(0, 300);
   deliverPtyBytes(
     leafId,
+    s,
     new TextEncoder().encode(
       `\r\n\x1b[31m[kite] failed to start shell: ${detail}\x1b[0m\r\n\x1b[2mpress Enter to retry\x1b[0m\r\n`,
     ),
@@ -389,30 +475,66 @@ async function openPtyForSession(
   leafId: number,
   s: Session,
   cwd: string | undefined,
-): Promise<PtySession> {
+): Promise<PtySession | null> {
   const startCols = s.cols > 0 ? s.cols : 80;
   const startRows = s.rows > 0 ? s.rows : 24;
-  const pty = await openPty(
-    startCols,
-    startRows,
-    {
-      onData: (bytes) => deliverPtyBytes(leafId, bytes),
-      onExit: (code) => {
-        s.shellExited = true;
-        s.pty = null;
-        s.pendingInput.clear();
-        setCommandRunning(leafId, s, false);
-        const slot = getSlotForLeaf(leafId);
-        if (slot) slot.term.options.disableStdin = true;
-        scheduleHiddenRelease(leafId, s);
-        if (s.callbacks.onExit) s.callbacks.onExit(code);
-        else s.pendingExit = code;
+  const shell =
+    s.shell ?? (usePreferencesStore.getState().terminalShell || undefined);
+  const requestedShell = shell || null;
+  const parser = new PtyEventParser((control) => {
+    if (s.outputParser === parser) onPtyOutputControl(leafId, s, control);
+  });
+  s.outputParser = parser;
+  s.pendingOutput = null;
+  s.spawnCwd = cwd;
+  s.lastCwd = null;
+
+  let pty: PtySession;
+  try {
+    pty = await openPty(
+      startCols,
+      startRows,
+      {
+        onTextMeasurement: (profile) => {
+          if (s.outputParser !== parser) return;
+          s.textMeasurement = profile;
+          applyLeafTextMeasurement(leafId, profile);
+        },
+        onData: (bytes) => {
+          if (s.outputParser !== parser) return;
+          if (s.requestedShell === undefined) s.requestedShell = requestedShell;
+          deliverPtyBytes(leafId, s, bytes);
+        },
+        onExit: (code) => {
+          if (s.outputParser !== parser) return;
+          s.requestedShell = requestedShell;
+          s.shellExited = true;
+          s.pty = null;
+          s.pendingInput.clear();
+          clearPtyActivity(leafId, s);
+          const slot = getSlotForLeaf(leafId);
+          if (slot) slot.term.options.disableStdin = true;
+          scheduleHiddenRelease(leafId, s);
+          if (s.callbacks.onExit) s.callbacks.onExit(code);
+          else s.pendingExit = code;
+        },
       },
-    },
-    cwd,
-    s.shell ?? (usePreferencesStore.getState().terminalShell || undefined),
-    s.themeMode,
-  );
+      cwd,
+      shell,
+      s.themeMode,
+    );
+  } catch (error) {
+    if (s.outputParser !== parser) return null;
+    s.requestedShell = undefined;
+    clearPtyActivity(leafId, s);
+    throw error;
+  }
+  if (s.outputParser !== parser) {
+    void pty.close();
+    return null;
+  }
+  s.requestedShell = requestedShell;
+  s.pty = pty;
   // Only resize if the bound dims changed during the spawn: a same-size
   // ResizePseudoConsole during conhost warmup is a known ConPTY trigger for
   // a console that never renders (blank tab).
@@ -427,14 +549,12 @@ async function openPtyForSession(
 }
 
 function bindLeafToSlot(leafId: number, s: Session): void {
-  if (!s.container) return;
-  const altScreen = s.altScreenAtRelease;
-  s.altScreenAtRelease = false;
-  acquireSlot({
+  if (!s.container || s.bindRetry !== null) return;
+  const slot = acquireSlot({
     leafId,
+    textMeasurement: s.textMeasurement,
     container: s.container,
     snapshot: s.snapshot,
-    altScreen,
     drainRing: (write) => s.dormantRing.drain(write),
     // Keep stdin alive after a spawn failure so Enter can trigger the retry.
     shellExited: s.shellExited && !s.spawnFailed,
@@ -454,38 +574,19 @@ function bindLeafToSlot(leafId: number, s: Session): void {
           };
         },
       );
-      // Shared in-command flag — see osc-handlers.ts. The prompt tracker
-      // flips it on OSC 133 B/C/D/A; the cwd handler reads it to ignore OSC
-      // 7 emitted by untrusted command output (remote SSH, `cat` of an
-      // attacker file, etc.).
-      const shellState = createShellIntegrationState();
-      const prompt = registerPromptTracker(term, shellState, (running, info) =>
-        onLeafCommandState(leafId, running, info),
-      );
-      const cwd = registerCwdHandler(
-        term,
-        (next) => {
-          if (s.lastCwd === next) return;
-          s.lastCwd = next;
-          s.callbacks.onCwd?.(next);
-        },
-        shellState,
-      );
       const osc52 = registerOsc52ClipboardHandler(term);
-      const notify = registerOscNotificationHandler(term, (message) => {
-        emitTerminalActivity({ leafId, kind: "bell", message });
-      });
-      return [prompt.dispose, cwd, osc52, theme, notify];
+      return [osc52, theme];
     },
   });
+  if (!slot) {
+    s.bindRetry = requestAnimationFrame(() => {
+      s.bindRetry = null;
+      if (!s.disposed && s.visibleNow && !s.hasSlot) bindLeafToSlot(leafId, s);
+    });
+    return;
+  }
   s.snapshot = null;
   s.hasSlot = true;
-  if (s.lastCwd !== null) s.callbacks.onCwd?.(s.lastCwd);
-  if (s.pendingExit !== null) {
-    const code = s.pendingExit;
-    s.pendingExit = null;
-    s.callbacks.onExit?.(code);
-  }
 }
 
 function unbindLeafFromSlot(leafId: number, s: Session): void {
@@ -510,20 +611,25 @@ function attachSession(
   if (s.started) callbacks.onFirstData?.();
 
   if (s.visibleNow) bindLeafToSlot(leafId, s);
+  if (s.lastCwd !== null) callbacks.onCwd?.(s.lastCwd);
+  if (s.pendingExit !== null) {
+    const code = s.pendingExit;
+    s.pendingExit = null;
+    callbacks.onExit?.(code);
+  }
 
   if (!s.pty && !s.ptyOpening && !s.shellExited) {
     s.ptyOpening = true;
     openPtyWithRetry(leafId, s, s.initialCwd)
       .then((pty) => {
         s.ptyOpening = false;
-        if (s.disposed) {
+        if (!pty) return;
+        if (s.pty !== pty || s.disposed || s.shellExited) {
           pty.close();
           return;
         }
-        s.pty = pty;
         const pendingInput = s.pendingInput.drain();
         if (pendingInput) writeToSession(leafId, pendingInput);
-        if (s.cols > 0 && s.rows > 0) pty.resize(s.cols, s.rows);
       })
       .catch((e) => {
         s.ptyOpening = false;
@@ -543,6 +649,8 @@ function detachSession(leafId: number): void {
 async function respawnSession(leafId: number, cwd?: string): Promise<void> {
   const s = sessions.get(leafId);
   if (!s || s.disposed) return;
+  clearPtyActivity(leafId, s);
+  s.requestedShell = undefined;
   s.pty?.close();
   s.pty = null;
   s.snapshot = null;
@@ -550,8 +658,6 @@ async function respawnSession(leafId: number, cwd?: string): Promise<void> {
   s.shellExited = false;
   s.pendingExit = null;
   s.pendingInput.clear();
-  s.altScreenAtRelease = false;
-  setCommandRunning(leafId, s, false);
   s.spawnFailed = false;
   cancelHiddenRelease(s);
 
@@ -559,14 +665,14 @@ async function respawnSession(leafId: number, cwd?: string): Promise<void> {
   if (slot) {
     slot.term.options.disableStdin = false;
     slot.term.clear();
-    slot.term.reset();
+    writeToSlot(slot, "\x1bc\x1b[?25h");
     resetSlotCursorVisibility(slot);
   } else {
     discardRetainedSlot(leafId);
   }
 
   s.ptyOpening = true;
-  let pty: PtySession;
+  let pty: PtySession | null;
   try {
     pty = await openPtyWithRetry(leafId, s, cwd ?? s.initialCwd);
   } catch (e) {
@@ -575,14 +681,13 @@ async function respawnSession(leafId: number, cwd?: string): Promise<void> {
     return;
   }
   s.ptyOpening = false;
-  if (s.disposed) {
+  if (!pty) return;
+  if (s.pty !== pty || s.disposed || s.shellExited) {
     pty.close();
     return;
   }
-  s.pty = pty;
   const pendingInput = s.pendingInput.drain();
   if (pendingInput) writeToSession(leafId, pendingInput);
-  if (s.cols > 0 && s.rows > 0) pty.resize(s.cols, s.rows);
 }
 
 export async function leafHasForegroundProcess(
@@ -609,7 +714,8 @@ export function disposeSession(leafId: number): void {
   const s = sessions.get(leafId);
   if (!s) return;
   s.disposed = true;
-  setCommandRunning(leafId, s, false);
+  if (s.bindRetry !== null) cancelAnimationFrame(s.bindRetry);
+  clearPtyActivity(leafId, s);
   cancelHiddenRelease(s);
   disposeLeafSlot(leafId);
   s.hasSlot = false;

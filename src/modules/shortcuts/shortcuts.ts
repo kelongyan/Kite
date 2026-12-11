@@ -9,6 +9,7 @@ export type ShortcutId =
   | "window.new"
   | "tab.new"
   | "tab.close"
+  | "tab.reopenClosed"
   | "tab.next"
   | "tab.prev"
   | "tab.selectByIndex"
@@ -78,6 +79,12 @@ export const SHORTCUTS: Shortcut[] = [
     label: "Close tab or pane",
     group: "Tabs",
     defaultBindings: [{ [MOD_PROP]: true, key: "w" }],
+  },
+  {
+    id: "tab.reopenClosed",
+    label: "Reopen closed tab",
+    group: "Tabs",
+    defaultBindings: [{ [MOD_PROP]: true, shift: true, key: "t" }],
   },
   {
     id: "pane.splitRight",
