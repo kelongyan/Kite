@@ -1,15 +1,20 @@
-import { zhCN, type Messages } from "@/modules/i18n/messages/zh-CN";
+import { type Messages, zhCN } from "@/modules/i18n/messages/zh-CN";
 import { MAX_PANES_PER_TAB, type Tab } from "@/modules/tabs";
 import { leafIds } from "@/modules/terminal";
 import {
+  ArrowReloadHorizontalIcon,
   Cancel01Icon,
-  Maximize02Icon,
+  Clock01Icon,
+  FloppyDiskIcon,
+  FolderOpenIcon,
   Grid2X2Icon,
   KeyboardIcon,
   LayoutTwoColumnIcon,
   LayoutTwoRowIcon,
+  Maximize02Icon,
   PaintBoardIcon,
   Settings01Icon,
+  Task01Icon,
   TerminalIcon,
   WindowsNewIcon,
 } from "@hugeicons/core-free-icons";
@@ -26,6 +31,8 @@ export type CommandPaletteActionContext = {
   openNewTab: () => void;
   openNewWindow: () => void;
   closeActiveTabOrPane: () => void;
+  reopenClosedTab: () => void;
+  hasClosedTab: boolean;
   splitPaneRight: () => void;
   splitPaneDown: () => void;
   toggleZoomPane: () => void;
@@ -108,6 +115,30 @@ export function createCommandItems(
       run: ctx.openNewWindow,
     },
     {
+      id: "workspace.save",
+      ...item("saveWorkspace", "General"),
+      icon: FloppyDiskIcon,
+      run: noop,
+    },
+    {
+      id: "workspace.open",
+      ...item("openWorkspace", "General"),
+      icon: FolderOpenIcon,
+      run: noop,
+    },
+    {
+      id: "terminal.recentCommands",
+      ...item("recentCommands", "General"),
+      icon: Clock01Icon,
+      run: noop,
+    },
+    {
+      id: "terminal.backgroundTasks",
+      ...item("backgroundTasks", "General"),
+      icon: Task01Icon,
+      run: noop,
+    },
+    {
       id: "tab.new",
       ...item("newTerminal", "Tabs"),
       icon: TerminalIcon,
@@ -121,6 +152,16 @@ export function createCommandItems(
       shortcutId: "tab.close",
       disabledReason: closeDisabled,
       run: ctx.closeActiveTabOrPane,
+    },
+    {
+      id: "tab.reopenClosed",
+      ...item("reopenClosedTab", "Tabs"),
+      icon: ArrowReloadHorizontalIcon,
+      shortcutId: "tab.reopenClosed",
+      disabledReason: ctx.hasClosedTab
+        ? undefined
+        : messages.disabled.noClosedTab,
+      run: ctx.reopenClosedTab,
     },
     {
       id: "pane.splitRight",
@@ -157,7 +198,7 @@ export function createCommandItems(
       id: "tab.newWithShell",
       ...item("newTerminalWithShell", "Tabs"),
       icon: TerminalIcon,
-      run: () => {},
+      run: noop,
     },
   ];
 }

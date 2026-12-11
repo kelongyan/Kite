@@ -5,8 +5,6 @@ export {
   MAX_PANES_PER_TAB,
   useTabs,
   nextActiveTab,
-  TAB_COLOR_TAGS,
-  isTabColorTag,
   type Tab,
   type TabColorTag,
 } from "./lib/useTabs";

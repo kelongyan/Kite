@@ -12,11 +12,13 @@ import { useMessages } from "@/modules/i18n";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
   getBindingTokens,
-  SHORTCUTS,
   type KeyBinding,
+  SHORTCUTS,
   type ShortcutId,
 } from "@/modules/shortcuts";
+import type { SessionLayout } from "@/modules/tabs/lib/sessionLayout";
 import type { ShellChoice } from "@/modules/terminal/lib/shells";
+import type { TerminalTaskEntry } from "@/modules/terminal/lib/terminalTaskStore";
 import { listBuiltinThemes, useTheme } from "@/modules/theme";
 import {
   AlertCircleIcon,
@@ -26,11 +28,20 @@ import {
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { COMMAND_GROUPS } from "./commands";
-import { mruRank, mruSnapshot, recordUse } from "./lib/mru";
 import { fuzzyBest } from "./lib/fuzzy";
+import { mruRank, mruSnapshot, recordUse } from "./lib/mru";
+import { TerminalTaskPage } from "./TerminalTaskPage";
 import type { PaletteItem } from "./types";
+import { WorkspaceTemplatePage } from "./WorkspaceTemplatePage";
 
 type Props = {
   open: boolean;
@@ -39,7 +50,21 @@ type Props = {
   /** Enumerated shells for the "new terminal" sub-page. */
   shellChoices: ShellChoice[];
   onNewTerminalWithShell: (shell: ShellChoice) => void;
+  onSaveWorkspace: (name: string) => Promise<void>;
+  onOpenWorkspace: (layout: SessionLayout) => void;
+  recentCommands: readonly TerminalTaskEntry[];
+  backgroundTasks: readonly TerminalTaskEntry[];
+  canJumpToTask: (entry: TerminalTaskEntry) => boolean;
+  onJumpToTask: (entry: TerminalTaskEntry) => void;
 };
+
+type SubPage =
+  | "theme.pick"
+  | "tab.newWithShell"
+  | "workspace.save"
+  | "workspace.open"
+  | "terminal.recentCommands"
+  | "terminal.backgroundTasks";
 
 const SHORTCUTS_BY_ID = new Map(SHORTCUTS.map((s) => [s.id, s]));
 const THEME_PREVIEW_DELAY_MS = 140;
@@ -50,25 +75,31 @@ export function CommandPalette({
   commandItems,
   shellChoices,
   onNewTerminalWithShell,
+  onSaveWorkspace,
+  onOpenWorkspace,
+  recentCommands,
+  backgroundTasks,
+  canJumpToTask,
+  onJumpToTask,
 }: Props) {
   const messages = useMessages().mainShell.commandPalette;
   const [query, setQuery] = useState("");
   const [value, setValue] = useState("");
-  const [page, setPage] = useState<"root" | "themes" | "shells">("root");
+  const [page, setPage] = useState<"root" | SubPage>("root");
   const userShortcuts = usePreferencesStore((s) => s.shortcuts);
   const { themeId, customThemes, setThemeId, previewThemeId } = useTheme();
 
-  const inThemes = page === "themes";
-  const inShells = page === "shells";
+  const inThemes = page === "theme.pick";
+  const inShells = page === "tab.newWithShell";
   const themeFilter = inThemes ? query.trim() : "";
   const shellFilter = inShells ? query.trim() : "";
 
   const mru = useMemo(() => (open ? mruSnapshot() : {}), [open]);
 
   const rankedCommands = useMemo(() => {
-    if (inThemes || inShells) return [];
+    if (page !== "root") return [];
     return rankCommands(commandItems, query.trim(), mru);
-  }, [commandItems, query, inThemes, inShells, mru]);
+  }, [commandItems, query, page, mru]);
 
   const themes = useMemo(() => {
     if (!inThemes) return [];
@@ -100,27 +131,14 @@ export function CommandPalette({
     previewThemeId(null);
   }, [previewThemeId]);
 
-  const handleOpenChange = useCallback(
-    (next: boolean) => {
-      onOpenChange(next);
-    },
-    [onOpenChange],
-  );
-
-  const focusInput = useCallback(() => {
-    requestAnimationFrame(() => {
-      document
-        .querySelector<HTMLInputElement>('[data-slot="command-input"]')
-        ?.focus();
-    });
-  }, []);
+  const closePalette = useCallback(() => onOpenChange(false), [onOpenChange]);
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
+    setValue("");
     setPage("root");
-    focusInput();
-  }, [open, focusInput]);
+  }, [open]);
 
   useEffect(() => {
     if (!inThemes || !value.startsWith("theme:")) return;
@@ -135,73 +153,63 @@ export function CommandPalette({
 
   const runAfterClose = useCallback(
     (fn: () => void) => {
-      handleOpenChange(false);
+      closePalette();
       window.setTimeout(fn, 0);
     },
-    [handleOpenChange],
+    [closePalette],
   );
-
-  const enterThemes = useCallback(() => {
-    setPage("themes");
-    setQuery("");
-    setValue("");
-    focusInput();
-  }, [focusInput]);
-
-  const enterShells = useCallback(() => {
-    setPage("shells");
-    setQuery("");
-    setValue("");
-    focusInput();
-  }, [focusInput]);
-
-  const exitSubPage = useCallback(() => {
-    previewThemeId(null);
-    setPage("root");
-    setQuery("");
-    setValue("");
-    focusInput();
-  }, [previewThemeId, focusInput]);
 
   const runCommand = useCallback(
     (item: PaletteItem) => {
       if (item.disabledReason) return;
-      if (item.id === "theme.pick") return enterThemes();
-      if (item.id === "tab.newWithShell") return enterShells();
-      recordUse(item.id);
-      runAfterClose(item.run);
+      switch (item.id) {
+        case "theme.pick":
+        case "tab.newWithShell":
+        case "workspace.save":
+        case "workspace.open":
+        case "terminal.recentCommands":
+        case "terminal.backgroundTasks":
+          setQuery("");
+          setValue("");
+          setPage(item.id);
+          return;
+        default:
+          recordUse(item.id);
+          runAfterClose(item.run);
+      }
     },
-    [enterThemes, enterShells, runAfterClose],
+    [runAfterClose],
   );
 
   const commitTheme = useCallback(
     (id: string) => {
       setThemeId(id);
-      handleOpenChange(false);
+      closePalette();
     },
-    [setThemeId, handleOpenChange],
+    [setThemeId, closePalette],
   );
 
-  const onKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (!inThemes && !inShells) return;
-      if (e.key === "Backspace" && query.length === 0) {
-        e.preventDefault();
-        e.stopPropagation();
-        exitSubPage();
-      }
-    },
-    [inThemes, inShells, query, exitSubPage],
-  );
-
-  const onEscapeKeyDown = useCallback(
-    (event: KeyboardEvent) => {
-      if (!inThemes && !inShells) return;
+  function onSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (
+      page !== "root" &&
+      event.key === "Backspace" &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229 &&
+      event.currentTarget.value === ""
+    ) {
       event.preventDefault();
-      exitSubPage();
-    },
-    [inThemes, inShells, exitSubPage],
-  );
+      resetPalette();
+    }
+  }
+
+  function onEscapeKeyDown(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) {
+      event.preventDefault();
+    } else if (page !== "root") {
+      event.preventDefault();
+      resetPalette();
+    }
+  }
 
   const placeholder = inThemes
     ? messages.placeholders.themes
@@ -209,39 +217,76 @@ export function CommandPalette({
       ? messages.placeholders.shells
       : messages.placeholders.commands;
 
-  return (
-    <CommandDialog
-      open={open}
-      onOpenChange={handleOpenChange}
-      onCloseAutoFocus={resetPalette}
-      onEscapeKeyDown={onEscapeKeyDown}
-      title={messages.title}
-      description={messages.description}
-      className="top-1/2 w-[min(500px,calc(100vw-32px))] max-w-none -translate-y-1/2 sm:max-w-none"
-    >
+  let content: ReactNode;
+  if (page === "workspace.save") {
+    content = (
+      <WorkspaceTemplatePage
+        key={page}
+        mode="save"
+        paletteOpen={open}
+        onBack={resetPalette}
+        onDone={closePalette}
+        onSaveWorkspace={onSaveWorkspace}
+      />
+    );
+  } else if (page === "workspace.open") {
+    content = (
+      <WorkspaceTemplatePage
+        key={page}
+        mode="open"
+        paletteOpen={open}
+        onBack={resetPalette}
+        onDone={closePalette}
+        onOpenWorkspace={onOpenWorkspace}
+        onSearchKeyDown={onSearchKeyDown}
+      />
+    );
+  } else if (
+    page === "terminal.recentCommands" ||
+    page === "terminal.backgroundTasks"
+  ) {
+    const recent = page === "terminal.recentCommands";
+    content = (
+      <TerminalTaskPage
+        key={page}
+        page={recent ? "recent" : "background"}
+        entries={recent ? recentCommands : backgroundTasks}
+        canJumpToTask={canJumpToTask}
+        onJumpToTask={(entry) => {
+          if (canJumpToTask(entry)) runAfterClose(() => onJumpToTask(entry));
+        }}
+        onBack={resetPalette}
+        onSearchKeyDown={onSearchKeyDown}
+      />
+    );
+  } else {
+    content = (
       <Command
+        key={page}
+        label={placeholder}
         shouldFilter={false}
         loop
         value={value}
         onValueChange={setValue}
-        onKeyDown={onKeyDown}
+        className="min-h-0 min-w-0"
       >
         <CommandInput
           value={query}
           onValueChange={setQuery}
+          onKeyDown={onSearchKeyDown}
           placeholder={placeholder}
           autoFocus
         />
-        <ScrollArea className="max-h-[420px]">
+        <ScrollArea className="min-h-0 max-h-[420px] overflow-hidden">
           <CommandList
-            key={page}
+            label={placeholder}
             className="kite-command-page-in max-h-none overflow-visible pr-3"
           >
             {inShells ? (
               <CommandGroup heading={messages.headings.shells}>
                 <CommandItem
                   value="shell:back"
-                  onSelect={exitSubPage}
+                  onSelect={resetPalette}
                   className="text-[12.5px]"
                 >
                   <HugeiconsIcon
@@ -277,7 +322,7 @@ export function CommandPalette({
               <CommandGroup heading={messages.headings.themes}>
                 <CommandItem
                   value="theme:back"
-                  onSelect={exitSubPage}
+                  onSelect={resetPalette}
                   className="text-[12.5px]"
                 >
                   <HugeiconsIcon
@@ -335,6 +380,20 @@ export function CommandPalette({
           </CommandList>
         </ScrollArea>
       </Command>
+    );
+  }
+
+  return (
+    <CommandDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      onCloseAutoFocus={resetPalette}
+      onEscapeKeyDown={onEscapeKeyDown}
+      title={messages.title}
+      description={messages.description}
+      className="top-1/2 max-h-[calc(100dvh-32px)] w-[min(500px,calc(100vw-32px))] max-w-none -translate-y-1/2 grid-rows-[minmax(0,1fr)] sm:max-w-none"
+    >
+      {content}
     </CommandDialog>
   );
 }
@@ -421,7 +480,9 @@ function StatusItem({
         />
       ) : null}
       <span
-        className={tone === "error" ? "text-destructive" : "text-muted-foreground"}
+        className={
+          tone === "error" ? "text-destructive" : "text-muted-foreground"
+        }
       >
         {label}
       </span>

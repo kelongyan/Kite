@@ -990,14 +990,12 @@ html[data-theme-swapping] *::after {
 
 @keyframes kite-stage-in-next {
   from {
-    opacity: 0;
     transform: translateX(var(--motion-distance-switch));
   }
 }
 
 @keyframes kite-stage-in-prev {
   from {
-    opacity: 0;
     transform: translateX(calc(var(--motion-distance-switch) * -1));
   }
 }

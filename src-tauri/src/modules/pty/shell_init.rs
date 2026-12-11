@@ -791,8 +791,10 @@ mod windows {
     fn decode_wsl_output(bytes: &[u8]) -> String {
         if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
             let units: Vec<u16> = bytes[2..]
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             return String::from_utf16(&units).unwrap_or_default();
         }
@@ -938,6 +940,52 @@ mod windows {
             assert_eq!(decode_wsl_output(&utf16), "Ubuntu\r\nDebian\r\n");
             assert_eq!(decode_wsl_output(b"Ubuntu\n"), "Ubuntu\n");
         }
+
+        #[test]
+        fn powershell_profile_preserves_user_command_lookup() {
+            use std::os::windows::process::CommandExt;
+            use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("profile.ps1"), PROFILE_PS1).unwrap();
+            let script = r#"
+$ErrorActionPreference = 'Stop'
+$global:lookupSeen = $false
+function Test-KiteLookup {}
+$lookup = [EventHandler[System.Management.Automation.CommandLookupEventArgs]] {
+    param($sender, $eventArgs)
+    if ($eventArgs.CommandName -eq 'Test-KiteLookup') { $global:lookupSeen = $true }
+}
+$ExecutionContext.InvokeCommand.PreCommandLookupAction = $lookup
+. .\profile.ps1
+Test-KiteLookup
+if (-not $global:lookupSeen) { exit 1 }
+if (-not [object]::ReferenceEquals($lookup, $ExecutionContext.InvokeCommand.PreCommandLookupAction)) { exit 2 }
+"#;
+            let status = std::process::Command::new(super::super::windows_shell_path())
+                .current_dir(dir.path())
+                .creation_flags(CREATE_NO_WINDOW)
+                .env_clear()
+                .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
+                .env("USERPROFILE", dir.path())
+                .env("TEMP", dir.path())
+                .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
+                .env("COLORFGBG", "0;15")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    script,
+                ])
+                .status()
+                .unwrap();
+            assert!(
+                status.success(),
+                "PowerShell lookup check returned {status}"
+            );
+        }
     }
 }
 
@@ -1037,15 +1085,5 @@ mod tests {
             cmd.get_env("COLORFGBG").and_then(|v| v.to_str()),
             Some("15;0")
         );
-    }
-
-    #[test]
-    fn powershell_profile_syncs_codex_colors_at_command_lookup() {
-        let profile = include_str!("scripts/profile.ps1");
-
-        assert!(profile.contains("PreCommandLookupAction"));
-        assert!(profile.contains("GetFileNameWithoutExtension($eventArgs.CommandName)"));
-        assert!(profile.contains("[System.Delegate]::Combine"));
-        assert!(profile.contains("COLORFGBG -eq '0;15'"));
     }
 }

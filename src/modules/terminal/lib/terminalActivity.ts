@@ -1,26 +1,29 @@
-/**
- * Leaf-level activity events (bell, command completion, output) fanned out to
- * app-level listeners. The renderer pool and terminal sessions know leaf ids;
- * only the app layer can map a leaf to its tab and decide what deserves a
- * notification or a tab activity badge.
- */
-export type TerminalActivity = {
-  leafId: number;
+export type TerminalProgress = {
+  state: "normal" | "error" | "indeterminate" | "paused";
+  percent: number | null;
+};
+
+type TerminalSessionActivity = {
   kind: "bell" | "commandFinished" | "commandState" | "output";
   /** Optional human text for bell-driven notifications (OSC 9 / 777). */
   message?: string;
-  /**
-   * Only for `commandState`: true while the leaf is inside its OSC 133 C..D
-   * window. Drives the animated activity dot on background tabs.
-   */
+  /** True while the leaf is inside its OSC 133 C..D window. */
   running?: boolean;
-  /** Only for `commandState` start: the reported command line, when known. */
+  /** The shell-reported command line, when known. */
   cmdline?: string;
-  /** Only for `commandState` end: the reported exit status, when known. */
+  /** Exit status, with null when a completion marker omitted it. */
   exitCode?: number | null;
-  /** Only for `commandFinished`: wall-clock time the command took. */
+  /** Only for `commandFinished`: elapsed milliseconds between C and D. */
   durationMs?: number;
+  /** Only for `commandFinished`: cwd at the command's start, when known. */
+  cwd?: string;
 };
+
+/** Leaf-level events consumed by the app's notifications and tab indicators. */
+export type TerminalActivity = { leafId: number } & (
+  | TerminalSessionActivity
+  | { kind: "progress"; progress: TerminalProgress | null }
+);
 
 type TerminalActivityListener = (activity: TerminalActivity) => void;
 

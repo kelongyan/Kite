@@ -1,94 +1,38 @@
 import { IS_WINDOWS } from "@/lib/platform";
-import type { IMarker, Terminal } from "@xterm/xterm";
+import type { Terminal } from "@xterm/xterm";
+import type { TerminalProgress } from "./terminalActivity";
 
 const MAX_OSC52_CLIPBOARD_BYTES = 1024 * 1024;
 
-/**
- * Cross-handler state shared between the OSC 7 cwd handler and the OSC 133
- * prompt-marker handler. Tracks whether we are currently inside a running
- * command (between OSC 133 B and the next OSC 133 D / A), so the cwd handler
- * can ignore OSC 7 updates emitted by *command output* (e.g. a remote SSH
- * server, a `cat` of an attacker-controlled file). Only OSC 7 issued by the
- * local shell — which fires between commands — should be honored.
- */
-export type ShellIntegrationState = {
-  inCommand: boolean;
-};
+type CommandMarker =
+  | { kind: "prompt" }
+  | { kind: "input" }
+  | { kind: "start"; cmdline?: string }
+  | { kind: "end"; exitCode: number | null };
 
-export function createShellIntegrationState(): ShellIntegrationState {
-  return { inCommand: false };
-}
-
-export function registerCwdHandler(
-  term: Terminal,
-  onCwd: (cwd: string) => void,
-  state?: ShellIntegrationState,
-): () => void {
-  const d = term.parser.registerOscHandler(7, (data) => {
-    // Reject OSC 7 emitted while a command is running: command stdout/stderr
-    // is untrusted (it can come from a remote shell, an SSH session, a `cat`
-    // of attacker-controlled bytes). The local shell only emits OSC 7
-    // between commands via its precmd/PROMPT_COMMAND hook.
-    if (state?.inCommand) return true;
-    const cwd = parseOsc7(data);
-    if (cwd) onCwd(cwd);
-    return true;
-  });
-  return () => d.dispose();
-}
-
-export type PromptTracker = {
-  getMarker: () => IMarker | null;
-  dispose: () => void;
-};
-
-/** Payload carried by a shell command-boundary marker. */
-export type CommandMarkerInfo = {
-  /** OSC 133 C: the command line the shell is about to run, when reported. */
-  cmdline?: string;
-  /** OSC 133 D: the command's exit status, when reported. */
-  exitCode?: number | null;
-};
-
-export function registerPromptTracker(
-  term: Terminal,
-  state?: ShellIntegrationState,
-  // Fires on C (process executing) and A/D (back at prompt). Distinct from
-  // inCommand, which is already true from B while the user merely types.
-  // C carries the reported command line, D the reported exit status.
-  onCommandState?: (running: boolean, info?: CommandMarkerInfo) => void,
-): PromptTracker {
-  let marker: IMarker | null = null;
-  const d = term.parser.registerOscHandler(133, (data) => {
-    // OSC 133 A — start of new prompt (between commands).
-    if (data.startsWith("A")) {
-      if (state) state.inCommand = false;
-      onCommandState?.(false, undefined);
-      marker?.dispose();
-      marker = term.registerMarker(0);
-    } else if (data.startsWith("B")) {
-      // OSC 133 B — command begins. From here on, treat all output as
-      // untrusted until we see D (command exit) or the next A (new prompt).
-      if (state) state.inCommand = true;
-    } else if (data.startsWith("C")) {
-      // OSC 133 C — command pre-execution marker; still inside command.
-      if (state) state.inCommand = true;
-      onCommandState?.(true, parseCommandStart(data));
-    } else if (data.startsWith("D")) {
-      // OSC 133 D — command ends.
-      if (state) state.inCommand = false;
-      onCommandState?.(false, parseCommandEnd(data));
+export function parseCommandMarker(data: string): CommandMarker | null {
+  if (data.length > 1 && data[1] !== ";") return null;
+  const payload = data.slice(2);
+  switch (data[0]) {
+    case "A":
+      return { kind: "prompt" };
+    case "B":
+      return { kind: "input" };
+    case "C": {
+      const cmdline = payload.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim();
+      return cmdline ? { kind: "start", cmdline } : { kind: "start" };
     }
-    return true;
-  });
-  return {
-    getMarker: () => (marker && !marker.isDisposed ? marker : null),
-    dispose: () => {
-      d.dispose();
-      marker?.dispose();
-      marker = null;
-    },
-  };
+    case "D": {
+      if (data === "D") return { kind: "end", exitCode: null };
+      const status = payload.trim();
+      const exitCode = Number(status);
+      return /^-?\d+$/.test(status) && Number.isSafeInteger(exitCode)
+        ? { kind: "end", exitCode }
+        : null;
+    }
+    default:
+      return null;
+  }
 }
 
 export type ClipboardWriter = (text: string) => void | Promise<void>;
@@ -139,80 +83,47 @@ export function registerOsc52ClipboardHandler(
   return () => d.dispose();
 }
 
-/**
- * OSC 9 (iTerm2 growl-style: `ESC ] 9 ; text BEL`) and OSC 777
- * (`ESC ] 777 ; notify ; Title ; Body BEL`, rxvt-unicode convention).
- * Both raise a bell-grade notification with optional text.
- */
-export function registerOscNotificationHandler(
-  term: Terminal,
-  onNotify: (message: string) => void,
-): () => void {
-  const osc9 = term.parser.registerOscHandler(9, (data) => {
-    // OSC 9;5 is Windows Terminal's progress sequence, not a notification.
-    if (data.startsWith("5;")) return false;
-    const message = parseOscNotificationText(data);
-    if (message === null) return false;
-    onNotify(message);
-    return true;
-  });
-  const osc777 = term.parser.registerOscHandler(777, (data) => {
-    if (!data.startsWith("notify;") && data.split(";")[0]?.trim() !== "notify") {
-      // OSC 777 has other consumers (progress, …); only notify is ours.
-      return false;
-    }
-    const message = parseOscNotificationText(data);
-    if (message === null) return false;
-    onNotify(message);
-    return true;
-  });
-  return () => {
-    osc9.dispose();
-    osc777.dispose();
-  };
-}
+type OscActivity =
+  | { kind: "bell"; message: string }
+  | { kind: "progress"; progress: TerminalProgress | null };
 
-function parseOscNotificationText(data: string): string | null {
-  const parts = data.split(";");
-  if (parts[0]?.trim() === "notify") {
-    // OSC 777 notify;Title;Body — prefer Body, fall back to Title.
-    const body = parts.slice(2).join(";");
-    const title = parts[1] ?? "";
-    const text = (body.trim() || title.trim()).slice(0, 200);
-    return text.length > 0 ? text : null;
+export function parseOscActivity(
+  code: 9 | 777,
+  data: string,
+): OscActivity | null {
+  const subcommand = data.split(";", 1)[0].trim();
+  if (code === 9 && /^0*4$/.test(subcommand)) {
+    const progress = parseOscProgress(data);
+    // Reserve the progress subcommand even when its parameters are invalid.
+    return progress === undefined ? null : { kind: "progress", progress };
   }
-  // Plain text (OSC 9 form). Command output is untrusted: strip control
-  // characters so a bell can never smuggle escape sequences elsewhere.
-  const text = data
-    .replace(/[\x00-\x1f\x7f]/g, " ")
-    .trim()
-    .slice(0, 200);
-  return text.length > 0 ? text : null;
+  if (code === 9 && data.startsWith("5;")) return null;
+  if (code === 777 && subcommand !== "notify") return null;
+
+  const clean = data.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+  let message = clean.trim();
+  if (subcommand === "notify") {
+    const [, title = "", ...body] = clean.split(";");
+    message = body.join(";").trim() || title.trim();
+  }
+  return message ? { kind: "bell", message: message.slice(0, 200) } : null;
 }
 
-/**
- * OSC 133 C payload: the shell reports the command line as `C;<text>` (zsh,
- * fish, PowerShell integrations; bash's PS0 marker carries no payload).
- */
-function parseCommandStart(data: string): CommandMarkerInfo | undefined {
-  if (!data.startsWith("C;")) return undefined;
-  const cmdline = data.slice(2).trim();
-  return cmdline ? { cmdline } : undefined;
+function parseOscProgress(data: string): TerminalProgress | null | undefined {
+  const match = /^0*4;([0-4])(?:;(\d+))?$/.exec(data);
+  if (!match) return undefined;
+  const [, state, rawPercent] = match;
+  const percent = rawPercent === undefined ? null : Number(rawPercent);
+  if (percent !== null && percent > 100) return undefined;
+  if (state === "0") return null;
+  if (state === "3") return { state: "indeterminate", percent: null };
+  if (percent === null) return undefined;
+  if (state === "1") return { state: "normal", percent };
+  if (state === "2") return { state: "error", percent };
+  return { state: "paused", percent };
 }
 
-/**
- * OSC 133 D payload: `D;<status>` per the FinalTerm convention. A
- * missing or non-numeric status stays undefined so callers cannot mistake a
- * torn-down session for a finished command.
- */
-function parseCommandEnd(data: string): CommandMarkerInfo | undefined {
-  if (!data.startsWith("D;")) return undefined;
-  const raw = data.slice(2).trim();
-  if (!/^-?\d+$/.test(raw)) return undefined;
-  return { exitCode: Number.parseInt(raw, 10) };
-}
-
-function parseOsc7(data: string): string | null {
+export function parseOsc7(data: string): string | null {
   const m = data.match(/^file:\/\/[^/]*(\/.*)$/);
   if (!m) return null;
   let path = m[1];

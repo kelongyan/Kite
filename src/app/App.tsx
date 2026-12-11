@@ -31,6 +31,7 @@ import {
   useTerminalFileDrop,
 } from "@/modules/terminal";
 import { equalizePaneTree } from "@/modules/terminal/PaneTreeView";
+import { findLeafCwd } from "@/modules/terminal/lib/panes";
 import {
   listTerminalShells,
   type ShellChoice,
@@ -38,10 +39,12 @@ import {
 import { onTerminalActivity } from "@/modules/terminal/lib/terminalActivity";
 import {
   deliverTerminalNotification,
+  shouldDeliverTerminalNotification,
   type TerminalNotificationTexts,
 } from "@/modules/terminal/lib/terminalNotifications";
 import { usePreferencesStore } from "@/modules/settings/preferences";
 import { useTabActivityStore } from "@/modules/tabs/lib/tabActivityStore";
+import { labelFor } from "@/modules/tabs/lib/tabLabel";
 import {
   buildTabsFromLayout,
   parseSessionLayout,
@@ -51,6 +54,11 @@ import { saveSessionLayout, loadSessionLayout } from "@/modules/settings/store";
 import { applyQuakePreference } from "@/modules/quake/quake";
 import { invoke } from "@tauri-apps/api/core";
 import { useTerminalSearchStore } from "@/modules/terminal/lib/terminalSearchStore";
+import {
+  type TerminalTaskEntry,
+  useTerminalTaskStore,
+} from "@/modules/terminal/lib/terminalTaskStore";
+import { getLeafShellAndCwd } from "@/modules/terminal/lib/useTerminalSession";
 import { PasteGuardDialog } from "@/modules/terminal/PasteGuardDialog";
 import { ThemeProvider } from "@/modules/theme";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -58,6 +66,9 @@ import { CloseDialogs } from "./components/CloseDialogs";
 import { WorkspaceSurface } from "./components/WorkspaceSurface";
 import { useHomeLocation } from "./hooks/useHomeLocation";
 import { useTabCloseGuards } from "./hooks/useTabCloseGuards";
+import { useWorkspaceLayouts } from "./hooks/useWorkspaceLayouts";
+
+const NO_TASKS: readonly TerminalTaskEntry[] = [];
 
 /** Compact wall-clock duration for command-finished notifications (7.2s, 44s, 2m 05s). */
 function formatCommandDuration(ms: number): string {
@@ -94,6 +105,7 @@ export default function App() {
     booted,
     allocId,
     replaceTabs,
+    appendTabs,
   } = useTabs(initialLaunchDir ? { cwd: initialLaunchDir } : undefined);
 
   // Mirror `tabs` into a ref so callbacks scheduled with `setTimeout`
@@ -119,6 +131,21 @@ export default function App() {
   const { home, homeResolved, launchCwd, openLaunchDir } = useHomeLocation({
     resetWorkspace,
     clearWorkspaceState,
+  });
+  const {
+    saveWorkspace,
+    openWorkspace,
+    closeTabWithSnapshot,
+    reopenClosedTab,
+    hasClosedTab,
+  } = useWorkspaceLayouts({
+    tabs,
+    tabsRef,
+    activeIdRef,
+    home,
+    allocId,
+    appendTabs,
+    closeTab,
   });
 
   useEffect(() => {
@@ -148,6 +175,12 @@ export default function App() {
   }, [launchCwd, homeResolved, markBooted]);
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const recentCommands = useTerminalTaskStore((s) =>
+    commandPaletteOpen ? s.recentCommands : NO_TASKS,
+  );
+  const backgroundTasks = useTerminalTaskStore((s) =>
+    commandPaletteOpen ? s.backgroundTasks : NO_TASKS,
+  );
   const [shellChoices, setShellChoices] = useState<ShellChoice[]>([]);
   useEffect(() => {
     if (!commandPaletteOpen || shellChoices.length > 0) return;
@@ -177,20 +210,43 @@ export default function App() {
     handleClose,
     confirmTerminalClose,
     cancelTerminalClose,
-  } = useTabCloseGuards({ tabs, disposeTab: closeTab });
+  } = useTabCloseGuards({ tabs, disposeTab: closeTabWithSnapshot });
 
   useEffect(() => {
     const live = new Set<number>();
     for (const t of tabs) {
       for (const id of leafIds(t.paneTree)) live.add(id);
     }
+    const activityStore = useTabActivityStore.getState();
     for (const id of liveLeavesRef.current) {
-      if (!live.has(id)) disposeSession(id);
+      if (live.has(id)) continue;
+      disposeSession(id);
+      activityStore.clearLeafState(id);
+      activityStore.setLeafProgress(id, null);
     }
     liveLeavesRef.current = live;
     for (const k of [...terminalRefs.current.keys()])
       if (!live.has(k)) terminalRefs.current.delete(k);
   }, [tabs]);
+
+  const canJumpToTask = useCallback(
+    ({ tabId, leafId }: TerminalTaskEntry) =>
+      tabs.some((t) => t.id === tabId && hasLeaf(t.paneTree, leafId)),
+    [tabs],
+  );
+
+  const jumpToTask = useCallback(
+    ({ tabId, leafId }: TerminalTaskEntry) => {
+      const tab = tabsRef.current.find((item) => item.id === tabId);
+      if (!tab || !hasLeaf(tab.paneTree, leafId)) return;
+      const alreadyFocused =
+        activeIdRef.current === tabId && tab.activeLeafId === leafId;
+      setActiveId(tabId);
+      focusPane(tabId, leafId, true);
+      if (alreadyFocused) terminalRefs.current.get(leafId)?.focus();
+    },
+    [focusPane, setActiveId],
+  );
 
   // Most-recently-used tab ids, most recent first, pruned to live tabs. Drives
   // the Ctrl+Tab quick switcher so it cycles by recency, not strip order.
@@ -264,44 +320,71 @@ export default function App() {
   // command state for the tab indicators, and deliver bell / command-finished
   // notifications when the user is not watching the pane.
   useEffect(() => {
-    const { markActive, setLeafWorking, setLeafFinished, clearLeafState } =
-      useTabActivityStore.getState();
+    const {
+      markActive,
+      setLeafWorking,
+      setLeafFinished,
+      clearLeafState,
+      setLeafProgress,
+    } = useTabActivityStore.getState();
+    const { record } = useTerminalTaskStore.getState();
     return onTerminalActivity((activity) => {
-      // Presence, not notification: the OSC 133 C..D window drives the tab
-      // states (working dot + sweeping label + running command line; a
-      // background finish lands as done/failed). Tracked before the tab
-      // lookup so a stale leaf id from a disposed session is harmless.
-      if (activity.kind === "commandState") {
-        if (activity.running === true) {
-          setLeafWorking(activity.leafId, activity.cmdline);
-        } else if (activity.exitCode != null) {
-          // A real OSC 133 D finish: only a background tab needs the dot,
-          // the user is already looking at an active one.
-          const tab = tabsRef.current.find(
-            (t) =>
-              t.kind === "terminal" && hasLeaf(t.paneTree, activity.leafId),
-          );
-          if (tab && tab.id !== activeIdRef.current) {
-            setLeafFinished(activity.leafId, activity.exitCode !== 0);
-          } else {
-            clearLeafState(activity.leafId);
-          }
-        } else {
-          // Tear-down path (dispose, respawn, shell exit): no finish to show.
-          clearLeafState(activity.leafId);
+      const { leafId } = activity;
+      const tab = tabsRef.current.find((t) => hasLeaf(t.paneTree, leafId));
+      if (activity.kind === "progress") {
+        if (tab || activity.progress === null) {
+          setLeafProgress(leafId, activity.progress);
         }
         return;
       }
-      const tab = tabsRef.current.find(
-        (t) =>
-          t.kind === "terminal" && hasLeaf(t.paneTree, activity.leafId),
-      );
+      if (activity.kind === "commandState") {
+        if (activity.running === true && tab) {
+          setLeafWorking(leafId, activity.cmdline);
+        } else if (
+          activity.exitCode != null &&
+          tab &&
+          tab.id !== activeIdRef.current
+        ) {
+          setLeafFinished(leafId, activity.exitCode !== 0);
+        } else {
+          clearLeafState(leafId);
+        }
+        return;
+      }
       if (!tab) return;
       if (activity.kind === "output") {
         if (tab.id !== activeIdRef.current) markActive(tab.id);
         return;
       }
+      const context = {
+        windowFocused: document.hasFocus(),
+        tabActive:
+          tab.id === activeIdRef.current &&
+          (tab.zoomedLeafId === undefined || tab.zoomedLeafId === leafId),
+      };
+      const background = shouldDeliverTerminalNotification(context);
+      const location = {
+        leafId,
+        tabId: tab.id,
+        tabTitle: labelFor(tab, { home, homeResolved }),
+        cwd:
+          getLeafShellAndCwd(leafId).cwd ??
+          findLeafCwd(tab.paneTree, leafId) ??
+          home ??
+          undefined,
+      };
       if (activity.kind === "commandFinished") {
+        record(
+          {
+            ...location,
+            cwd: activity.cwd ?? location.cwd,
+            kind: "command",
+            cmdline: activity.cmdline,
+            exitCode: activity.exitCode,
+            durationMs: activity.durationMs,
+          },
+          background,
+        );
         const detail =
           activity.cmdline && activity.exitCode != null
             ? messages.mainShell.notifications.commandFinishedDetail(
@@ -312,26 +395,24 @@ export default function App() {
             : undefined;
         deliverTerminalNotification(
           activity.kind,
-          {
-            windowFocused: document.hasFocus(),
-            tabActive: tab.id === activeIdRef.current,
-          },
+          context,
           notificationTexts,
           detail,
         );
         return;
       }
+      record(
+        { ...location, kind: "notification", message: activity.message },
+        background,
+      );
       deliverTerminalNotification(
         activity.kind,
-        {
-          windowFocused: document.hasFocus(),
-          tabActive: tab.id === activeIdRef.current,
-        },
+        context,
         notificationTexts,
         activity.message,
       );
     });
-  }, [notificationTexts, messages]);
+  }, [home, homeResolved, messages, notificationTexts]);
 
   // Switching to a tab acknowledges its activity dot and any done/failed
   // command states on its leaves — seeing them counts as reading them.
@@ -340,7 +421,11 @@ export default function App() {
     store.clear(activeId);
     const t = tabsRef.current.find((x) => x.id === activeId);
     if (t?.kind === "terminal") {
-      for (const leafId of leafIds(t.paneTree)) store.clearLeafState(leafId);
+      for (const leafId of leafIds(t.paneTree)) {
+        if (store.leafStates.get(leafId)?.state !== "working") {
+          store.clearLeafState(leafId);
+        }
+      }
     }
   }, [activeId]);
 
@@ -442,6 +527,7 @@ export default function App() {
       "window.new": openNewWindow,
       "tab.new": openNewTab,
       "tab.close": handleCloseTabOrPane,
+      "tab.reopenClosed": reopenClosedTab,
       "tab.next": () => stepSwitcher(1),
       "tab.prev": () => stepSwitcher(-1),
       "tab.selectByIndex": (e) => selectByIndex(parseInt(e.key, 10) - 1),
@@ -470,6 +556,7 @@ export default function App() {
       openNewWindow,
       stepSwitcher,
       handleCloseTabOrPane,
+      reopenClosedTab,
       openNewTab,
       selectByIndex,
       splitActivePaneInActiveTab,
@@ -531,13 +618,14 @@ export default function App() {
       );
       if (tab?.kind !== "terminal") return;
       // Last pane of the last tab: quit instead of respawning a shell.
-      if (leafIds(tab.paneTree).length === 1 && all.length === 1) {
-        void getCurrentWindow().close();
-      } else {
-        closePaneByLeaf(leafId);
+      if (leafIds(tab.paneTree).length === 1) {
+        if (all.length === 1) void getCurrentWindow().close();
+        else closeTabWithSnapshot(tab.id);
+        return;
       }
+      closePaneByLeaf(leafId);
     },
-    [closePaneByLeaf],
+    [closePaneByLeaf, closeTabWithSnapshot],
   );
 
   const handleRenameTab = useCallback(
@@ -560,6 +648,8 @@ export default function App() {
               openNewTab,
               openNewWindow,
               closeActiveTabOrPane: handleCloseTabOrPane,
+              reopenClosedTab,
+              hasClosedTab,
               splitPaneRight: () => splitActivePaneInActiveTab("row"),
               splitPaneDown: () => splitActivePaneInActiveTab("col"),
               toggleZoomPane: toggleZoomInActiveTab,
@@ -577,6 +667,8 @@ export default function App() {
       openNewTab,
       openNewWindow,
       handleCloseTabOrPane,
+      reopenClosedTab,
+      hasClosedTab,
       splitActivePaneInActiveTab,
       toggleZoomInActiveTab,
       equalizeActiveTabPanes,
@@ -636,6 +728,12 @@ export default function App() {
             commandItems={commandPaletteItems}
             shellChoices={shellChoices}
             onNewTerminalWithShell={openNewTabWithShell}
+            onSaveWorkspace={saveWorkspace}
+            onOpenWorkspace={openWorkspace}
+            recentCommands={recentCommands}
+            backgroundTasks={backgroundTasks}
+            canJumpToTask={canJumpToTask}
+            onJumpToTask={jumpToTask}
           />
 
           <CloseDialogs

@@ -12,6 +12,7 @@ import { isTabColorTag, type Tab } from "./useTabs";
 type SessionPane = {
   kind: "leaf";
   cwd?: string;
+  /** An empty string explicitly selects the platform default shell. */
   shell?: string;
 } | {
   kind: "split";
@@ -36,6 +37,11 @@ export type SessionLayout = {
   activeTabIndex: number;
 };
 
+type ResolveLeaf = (
+  leaf: Extract<Tab["paneTree"], { kind: "leaf" }>,
+  tab: Tab,
+) => { cwd?: string; shell?: string };
+
 const SESSION_LAYOUT_MAX_TABS = 20;
 const SESSION_LAYOUT_MAX_LEAVES = 20;
 
@@ -53,7 +59,7 @@ function parsePane(raw: RawLeaf): SessionPane | null {
     return {
       kind: "leaf",
       ...(typeof raw.cwd === "string" && raw.cwd && { cwd: raw.cwd }),
-      ...(typeof raw.shell === "string" && raw.shell && { shell: raw.shell }),
+      ...(typeof raw.shell === "string" && { shell: raw.shell }),
     };
   }
   if (
@@ -130,6 +136,7 @@ export function parseSessionLayout(raw: unknown): SessionLayout | null {
 export function serializeSessionLayout(
   tabs: Tab[],
   activeId: number,
+  resolveLeaf?: ResolveLeaf,
 ): SessionLayout | null {
   const out: SessionTab[] = [];
   let activeTabIndex = 0;
@@ -139,7 +146,7 @@ export function serializeSessionLayout(
     if (out.length >= SESSION_LAYOUT_MAX_TABS) break;
     const leaves = leafPaths(tab.paneTree);
     let activeLeafIndex = 0;
-    const paneTree = toSessionPane(tab.paneTree);
+    const paneTree = toSessionPane(tab.paneTree, tab, resolveLeaf);
     // Pick the active leaf's index from the same traversal order.
     let leafIdx = 0;
     let found = false;
@@ -170,18 +177,27 @@ function leafPaths(node: Tab["paneTree"]): number[] {
   return node.children.flatMap(leafPaths);
 }
 
-function toSessionPane(node: Tab["paneTree"]): SessionPane {
+function toSessionPane(
+  node: Tab["paneTree"],
+  tab: Tab,
+  resolveLeaf?: ResolveLeaf,
+): SessionPane {
   if (node.kind === "leaf") {
+    const resolved = resolveLeaf?.(node, tab);
+    const cwd = resolved?.cwd ?? node.cwd;
+    const shell = resolved?.shell ?? node.shell;
     return {
       kind: "leaf",
-      ...(node.cwd && { cwd: node.cwd }),
-      ...(node.shell && { shell: node.shell }),
+      ...(cwd && { cwd }),
+      ...(shell !== undefined && { shell }),
     };
   }
   return {
     kind: "split",
     dir: node.dir,
-    children: node.children.map(toSessionPane),
+    children: node.children.map((child) =>
+      toSessionPane(child, tab, resolveLeaf),
+    ),
   };
 }
 
@@ -200,7 +216,7 @@ function buildPane(
         kind: "leaf",
         id,
         ...(pane.cwd && { cwd: pane.cwd }),
-        ...(pane.shell && { shell: pane.shell }),
+        ...(pane.shell !== undefined && { shell: pane.shell }),
       },
       leaves: [{ id, ...(pane.cwd && { cwd: pane.cwd }) }],
     };

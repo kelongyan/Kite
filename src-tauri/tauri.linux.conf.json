@@ -4,6 +4,10 @@
     "windows": [
       {
         "label": "main",
+        "width": 1100,
+        "height": 700,
+        "minWidth": 420,
+        "minHeight": 280,
         "decorations": false,
         "transparent": true
       }

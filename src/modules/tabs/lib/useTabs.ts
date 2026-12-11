@@ -146,6 +146,12 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     setActiveId(nextActiveId);
   }, []);
 
+  const appendTabs = useCallback((next: Tab[], nextActiveId: number) => {
+    if (next.length === 0) return;
+    setTabs((current) => [...current, ...next]);
+    setActiveId(nextActiveId);
+  }, []);
+
   const reorderTab = useCallback(
     (tabId: number, targetTabId: number, edge: "top" | "bottom"): boolean => {
       if (tabId === targetTabId) return false;
@@ -255,21 +261,26 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     });
   }, []);
 
-  const focusPane = useCallback((tabId: number, leafId: number) => {
-    setTabs((curr) =>
-      curr.map((t) => {
-        if (t.id !== tabId || t.kind !== "terminal") return t;
-        if (!hasLeaf(t.paneTree, leafId)) return t;
-        if (t.activeLeafId === leafId) return t;
-        const cwd = findLeafCwd(t.paneTree, leafId);
-        return {
-          ...t,
-          activeLeafId: leafId,
-          ...(cwd !== undefined && { cwd }),
-        };
-      }),
-    );
-  }, []);
+  const focusPane = useCallback(
+    (tabId: number, leafId: number, reveal = false) => {
+      setTabs((curr) =>
+        curr.map((t) => {
+          if (t.id !== tabId || !hasLeaf(t.paneTree, leafId)) return t;
+          const hidden =
+            reveal && t.zoomedLeafId !== undefined && t.zoomedLeafId !== leafId;
+          if (t.activeLeafId === leafId && !hidden) return t;
+          const cwd = findLeafCwd(t.paneTree, leafId);
+          return {
+            ...t,
+            activeLeafId: leafId,
+            ...(hidden && { zoomedLeafId: undefined }),
+            ...(cwd !== undefined && { cwd }),
+          };
+        }),
+      );
+    },
+    [],
+  );
 
   const focusNextPaneInTab = useCallback((tabId: number, delta: 1 | -1) => {
     setTabs((curr) =>
@@ -445,6 +456,7 @@ export function useTabs(initial?: Partial<TerminalTab>) {
     booted,
     allocId,
     replaceTabs,
+    appendTabs,
     reorderTab,
     reorderTabByGap,
     markBooted,

@@ -131,9 +131,88 @@ describe("serializeSessionLayout", () => {
       shell: "wsl:Ubuntu",
     });
   });
+
+  it("captures resolved cwd and shell per leaf and keeps unresolved fields", () => {
+    const tab = makeTab({
+      id: 5,
+      paneTree: {
+        kind: "split",
+        id: 10,
+        dir: "col",
+        children: [
+          { kind: "leaf", id: 11, cwd: "F:/a", shell: "pwsh" },
+          { kind: "leaf", id: 12, cwd: "F:/b" },
+        ],
+      },
+      activeLeafId: 12,
+    });
+
+    const layout = serializeSessionLayout([tab], tab.id, (leaf, owner) => {
+      expect(owner).toBe(tab);
+      return leaf.id === 11 ? { cwd: "F:/live" } : { shell: "bash" };
+    });
+
+    expect(layout?.tabs[0]).toEqual({
+      paneTree: {
+        kind: "split",
+        dir: "col",
+        children: [
+          { kind: "leaf", cwd: "F:/live", shell: "pwsh" },
+          { kind: "leaf", cwd: "F:/b", shell: "bash" },
+        ],
+      },
+      activeLeafIndex: 1,
+    });
+  });
 });
 
 describe("buildTabsFromLayout", () => {
+  it("round-trips an explicit automatic shell and an unspecified shell", () => {
+    const tab = makeTab({
+      id: 5,
+      paneTree: {
+        kind: "split",
+        id: 10,
+        dir: "row",
+        children: [
+          { kind: "leaf", id: 11, shell: "" },
+          { kind: "leaf", id: 12 },
+          { kind: "leaf", id: 13, shell: "pwsh" },
+        ],
+      },
+      activeLeafId: 11,
+    });
+    const expectedTree = {
+      kind: "split",
+      dir: "row",
+      children: [
+        { kind: "leaf", shell: "" },
+        { kind: "leaf" },
+        { kind: "leaf", shell: "" },
+      ],
+    };
+
+    const snapshot = serializeSessionLayout([tab], tab.id, (leaf) =>
+      leaf.id === 13 ? { shell: "" } : {},
+    );
+    expect(snapshot?.tabs[0]?.paneTree).toStrictEqual(expectedTree);
+
+    const layout = parseSessionLayout(JSON.parse(JSON.stringify(snapshot)));
+    if (!layout) throw new Error("fixture layout must parse");
+    expect(layout).toStrictEqual(snapshot);
+
+    let next = 100;
+    const { tabs } = buildTabsFromLayout(layout, () => next++);
+    expect(tabs[0].paneTree).toStrictEqual({
+      ...expectedTree,
+      id: expect.any(Number),
+      children: expectedTree.children.map((leaf) => ({
+        ...leaf,
+        id: expect.any(Number),
+      })),
+    });
+  });
+
   it("rebuilds cold tabs with fresh ids and preserved cwd/shell", () => {
     let next = 100;
     const allocId = () => next++;

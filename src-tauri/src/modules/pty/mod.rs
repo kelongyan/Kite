@@ -1,8 +1,11 @@
 mod da_filter;
 #[cfg(windows)]
 pub(crate) mod job;
+mod output;
 mod session;
 pub(crate) mod shell_init;
+#[cfg(windows)]
+mod text_width;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -48,6 +51,7 @@ pub async fn pty_open(
     cwd: Option<String>,
     shell: Option<String>,
     theme_mode: Option<String>,
+    report_text_measurement: Option<bool>,
     on_data: Channel<Response>,
     on_exit: Channel<i32>,
 ) -> Result<u32, String> {
@@ -63,6 +67,7 @@ pub async fn pty_open(
             cwd,
             shell,
             theme_mode,
+            report_text_measurement.unwrap_or(false),
             on_data,
             on_exit,
             owner_label,

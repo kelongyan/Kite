@@ -121,19 +121,6 @@ export function resolveTerminalNativeCursorWidth(
   return shouldSuppressNativeCursor(animation) ? 1 : width;
 }
 
-export function shouldInterceptTerminalCursorColor(
-  animation: TerminalCursorAnimation,
-  data: string,
-): boolean {
-  return shouldSuppressNativeCursor(animation) && data.trim() !== "?";
-}
-
-export function shouldInterceptTerminalCursorStyle(
-  animation: TerminalCursorAnimation,
-): boolean {
-  return shouldSuppressNativeCursor(animation);
-}
-
 const ANSI_BACKGROUND_VARS = [
   "--terminal-ansi-black",
   "--terminal-ansi-red",

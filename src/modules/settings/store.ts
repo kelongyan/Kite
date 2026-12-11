@@ -56,6 +56,7 @@ export type Preferences = {
 
 const STORE_PATH = "kite-settings.json";
 const LEGACY_STORE_PATH = "terax-settings.json";
+const WORKSPACE_TEMPLATES_STORE_PATH = "kite-workspace-templates.json";
 const KEY_THEME = "theme";
 const KEY_THEME_ID = "themeId";
 const KEY_RESTORE_WINDOW = "restoreWindowState";
@@ -197,6 +198,10 @@ const store = new LazyStore(STORE_PATH, { defaults: {}, autoSave: 200 });
 const legacyStore = new LazyStore(LEGACY_STORE_PATH, {
   defaults: {},
   autoSave: 200,
+});
+const workspaceTemplatesStore = new LazyStore(WORKSPACE_TEMPLATES_STORE_PATH, {
+  defaults: {},
+  autoSave: false,
 });
 
 // ── Plan B: schema versioning ─────────────────────────────────────────────
@@ -572,6 +577,53 @@ export async function saveSessionLayout(layout: unknown): Promise<void> {
 
 export async function loadSessionLayout(): Promise<unknown> {
   return (await store.get<unknown>(KEY_SESSION_LAYOUT)) ?? null;
+}
+
+let workspaceTemplateQueue = Promise.resolve();
+
+function withWorkspaceTemplatesStore<T>(operation: () => Promise<T>): Promise<T> {
+  // The native store shares its cache across windows. Keep reads and other
+  // saves out until a pending mutation has been saved or rolled back.
+  const locks = globalThis.navigator?.locks;
+  if (locks) return locks.request(WORKSPACE_TEMPLATES_STORE_PATH, operation);
+
+  const result = workspaceTemplateQueue.then(operation);
+  workspaceTemplateQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+export function loadWorkspaceTemplateEntries(): Promise<[string, unknown][]> {
+  return withWorkspaceTemplatesStore(() => workspaceTemplatesStore.entries());
+}
+
+export function writeWorkspaceTemplateLayout(
+  name: string,
+  layout: unknown,
+): Promise<void> {
+  return withWorkspaceTemplatesStore(async () => {
+    // A key per name keeps distinct upserts independent even without Web Locks.
+    const previous = await workspaceTemplatesStore.get<unknown>(name);
+    await workspaceTemplatesStore.set(name, layout);
+    try {
+      await workspaceTemplatesStore.save();
+    } catch (error) {
+      try {
+        if (previous === undefined) await workspaceTemplatesStore.delete(name);
+        else await workspaceTemplatesStore.set(name, previous);
+        // The failed write may have truncated the file. Try restoring it too.
+        await workspaceTemplatesStore.save();
+      } catch (rollbackError) {
+        console.error(
+          "[kite] workspace template rollback failed:",
+          rollbackError,
+        );
+      }
+      throw error;
+    }
+  });
 }
 
 export async function setShortcuts(

@@ -10,8 +10,6 @@ import {
   resolveTerminalNativeCursorShape,
   resolveTerminalNativeCursorWidth,
   resolveTerminalCursorViewportPosition,
-  shouldInterceptTerminalCursorColor,
-  shouldInterceptTerminalCursorStyle,
   shouldShowTerminalCursorOverlay,
   shouldSuppressNativeCursor,
   terminalCursorMaskColor,
@@ -86,14 +84,6 @@ describe("terminal cursor style preferences", () => {
       "underline",
     );
     expect(resolveTerminalNativeCursorWidth("blink", 3)).toBe(3);
-  });
-
-  it("intercepts TUI cursor overrides only while an overlay owns rendering", () => {
-    expect(shouldInterceptTerminalCursorColor("expand", "#f8f8f2")).toBe(true);
-    expect(shouldInterceptTerminalCursorColor("expand", "?")).toBe(false);
-    expect(shouldInterceptTerminalCursorColor("steady", "#f8f8f2")).toBe(false);
-    expect(shouldInterceptTerminalCursorStyle("smooth")).toBe(true);
-    expect(shouldInterceptTerminalCursorStyle("blink")).toBe(false);
   });
 
   it("resolves a safe mask color for blank cursor cells", () => {

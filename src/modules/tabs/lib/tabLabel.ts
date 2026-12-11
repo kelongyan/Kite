@@ -24,7 +24,8 @@ export type TabLabelOptions = {
  * workspace is ready.
  */
 export function labelFor(t: Tab, options: TabLabelOptions = {}): string {
-  if (options.runningCmdline) return options.runningCmdline;
+  if (options.runningCmdline)
+    return displayCommandName(options.runningCmdline);
   if (t.customTitle) return t.customTitle;
   if (!t.cwd || options.homeResolved === false) {
     return terminalFallbackTitle(t.title);
@@ -37,6 +38,25 @@ export function labelFor(t: Tab, options: TabLabelOptions = {}): string {
   if (isRootPath(normalized)) return normalized === "/" ? "/" : `${normalized}/`;
   if (parts.length) return parts[parts.length - 1];
   return terminalFallbackTitle(t.title);
+}
+
+const AGENT_COMMAND_LABELS = [
+  ["claude", "Claude"],
+  ["codex", "Codex"],
+  ["opencode", "OpenCode"],
+] as const;
+
+function displayCommandName(cmdline: string): string {
+  for (const [command, label] of AGENT_COMMAND_LABELS) {
+    if (
+      cmdline.toLowerCase().startsWith(command) &&
+      (cmdline.length === command.length ||
+        /\s/.test(cmdline.charAt(command.length)))
+    ) {
+      return label + cmdline.slice(command.length);
+    }
+  }
+  return cmdline;
 }
 
 function terminalFallbackTitle(title: string): string {

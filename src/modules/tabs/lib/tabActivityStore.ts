@@ -1,3 +1,4 @@
+import type { TerminalProgress } from "@/modules/terminal/lib/terminalActivity";
 import { create } from "zustand";
 
 /**
@@ -18,12 +19,14 @@ export type LeafCommandState = {
 type TabActivityState = {
   activeTabs: ReadonlySet<number>;
   leafStates: ReadonlyMap<number, LeafCommandState>;
+  leafProgress: ReadonlyMap<number, TerminalProgress>;
   markActive: (tabId: number) => void;
   clear: (tabId: number) => void;
   setLeafWorking: (leafId: number, cmdline?: string) => void;
   setLeafFinished: (leafId: number, failed: boolean) => void;
   setLeafBell: (leafId: number) => void;
   clearLeafState: (leafId: number) => void;
+  setLeafProgress: (leafId: number, progress: TerminalProgress | null) => void;
 };
 
 const BELL_PULSE_MS = 900;
@@ -31,6 +34,7 @@ const BELL_PULSE_MS = 900;
 export const useTabActivityStore = create<TabActivityState>((set, get) => ({
   activeTabs: new Set<number>(),
   leafStates: new Map<number, LeafCommandState>(),
+  leafProgress: new Map<number, TerminalProgress>(),
   markActive: (tabId) =>
     set((s) => {
       if (s.activeTabs.has(tabId)) return s;
@@ -82,5 +86,22 @@ export const useTabActivityStore = create<TabActivityState>((set, get) => ({
       const next = new Map(s.leafStates);
       next.delete(leafId);
       return { leafStates: next };
+    }),
+  setLeafProgress: (leafId, progress) =>
+    set((s) => {
+      const current = s.leafProgress.get(leafId);
+      if (!current && !progress) return s;
+      if (
+        current &&
+        progress &&
+        current.state === progress.state &&
+        current.percent === progress.percent
+      ) {
+        return s;
+      }
+      const next = new Map(s.leafProgress);
+      if (progress) next.set(leafId, progress);
+      else next.delete(leafId);
+      return { leafProgress: next };
     }),
 }));

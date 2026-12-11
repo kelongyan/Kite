@@ -1,22 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
 import type { Terminal } from "@xterm/xterm";
+import { describe, expect, it, vi } from "vitest";
 import {
-  createShellIntegrationState,
   formatOscColorReply,
-  registerCwdHandler,
+  parseCommandMarker,
+  parseOsc7,
   registerOsc52ClipboardHandler,
   registerThemeQueryHandler,
-  registerPromptTracker,
 } from "./osc-handlers";
 
 // git-bash path mapping is Windows-only; exercise that branch.
 vi.mock("@/lib/platform", () => ({ IS_WINDOWS: true }));
 
-/**
- * Minimal in-memory fake of the xterm `Terminal` surface we touch — just
- * enough to register OSC handlers and invoke them with crafted payloads.
- * The OSC handler signature is `(data: string) => boolean | Promise<boolean>`.
- */
 type OscHandler = (data: string) => boolean | Promise<boolean>;
 
 function makeFakeTerm() {
@@ -28,9 +22,6 @@ function makeFakeTerm() {
         return { dispose: () => handlers.delete(code) };
       },
     },
-    registerMarker: vi
-      .fn()
-      .mockReturnValue({ isDisposed: false, dispose: vi.fn() }),
   } as unknown as Terminal;
   return { term, handlers };
 }
@@ -39,163 +30,34 @@ async function flushClipboardQueue() {
   await Promise.resolve();
 }
 
-describe("OSC 7 cwd handler — gated by OSC 133 in-command state", () => {
-  it("accepts OSC 7 when no command is running", () => {
-    const { term, handlers } = makeFakeTerm();
-    const state = createShellIntegrationState();
-    const onCwd = vi.fn();
-    registerPromptTracker(term, state);
-    registerCwdHandler(term, onCwd, state);
-
-    // OSC 133 A means "new prompt is about to be drawn" — we're between
-    // commands and OSC 7 from the shell is legitimate here.
-    handlers.get(133)?.("A");
-    handlers.get(7)?.("file://host/home/me/project");
-
-    expect(onCwd).toHaveBeenCalledWith("/home/me/project");
-  });
-
-  it("maps git-bash /c/ cwd to a Windows drive path", () => {
-    const { term, handlers } = makeFakeTerm();
-    const state = createShellIntegrationState();
-    const onCwd = vi.fn();
-    registerPromptTracker(term, state);
-    registerCwdHandler(term, onCwd, state);
-
-    handlers.get(133)?.("A");
-    handlers.get(7)?.("file:///c/Users/leo/project");
-
-    expect(onCwd).toHaveBeenCalledWith("C:/Users/leo/project");
-  });
-
-  it("rejects OSC 7 emitted while a command is running", () => {
-    const { term, handlers } = makeFakeTerm();
-    const state = createShellIntegrationState();
-    const onCwd = vi.fn();
-    registerPromptTracker(term, state);
-    registerCwdHandler(term, onCwd, state);
-
-    // Simulate: user runs `ssh attacker.host`, which prints attacker bytes
-    // including an OSC 7 trying to silently move the terminal cwd into /etc.
-    handlers.get(133)?.("A"); // prompt drawn
-    handlers.get(133)?.("B"); // command begins (user hit enter)
-    handlers.get(7)?.("file://host/etc"); // attacker injection
-
-    expect(onCwd).not.toHaveBeenCalled();
-  });
-
-  it("re-accepts OSC 7 after command finishes (OSC 133 D)", () => {
-    const { term, handlers } = makeFakeTerm();
-    const state = createShellIntegrationState();
-    const onCwd = vi.fn();
-    registerPromptTracker(term, state);
-    registerCwdHandler(term, onCwd, state);
-
-    handlers.get(133)?.("A");
-    handlers.get(133)?.("B"); // running
-    handlers.get(7)?.("file://host/etc"); // blocked
-    handlers.get(133)?.("D;0"); // command exited
-    handlers.get(7)?.("file://host/home/me/new-cwd"); // legitimate post-cmd OSC 7
-
-    expect(onCwd).toHaveBeenCalledTimes(1);
-    expect(onCwd).toHaveBeenCalledWith("/home/me/new-cwd");
-  });
-
-  it("works without state for backwards compatibility (legacy callers)", () => {
-    // The state parameter is optional — when omitted, OSC 7 is always
-    // honored (legacy behavior). Tests must confirm we didn't break this.
-    const { term, handlers } = makeFakeTerm();
-    const onCwd = vi.fn();
-    registerCwdHandler(term, onCwd);
-
-    handlers.get(7)?.("file://host/home/me/project");
-    expect(onCwd).toHaveBeenCalledWith("/home/me/project");
-  });
-
-  it("normalizes Windows drive-letter OSC 7 paths", () => {
-    const { term, handlers } = makeFakeTerm();
-    const onCwd = vi.fn();
-    registerCwdHandler(term, onCwd);
-
-    handlers.get(7)?.("file:///C:/Users/me/project");
-    expect(onCwd).toHaveBeenCalledWith("C:/Users/me/project");
+describe("OSC 7 cwd payload", () => {
+  it.each([
+    ["file://host/home/me/project", "/home/me/project"],
+    ["file://host/home/me/%E6%B5%8B%E8%AF%95", "/home/me/测试"],
+    ["file:///c/Users/me/project", "C:/Users/me/project"],
+    ["file:///C:/Users/me/project", "C:/Users/me/project"],
+    ["https://host/somewhere", null],
+  ])("parses %s", (data, cwd) => {
+    expect(parseOsc7(data)).toBe(cwd);
   });
 });
 
-describe("OSC 133 command-state tracking", () => {
-  it("reports running only between C and D, not while typing at the prompt", () => {
-    const { term, handlers } = makeFakeTerm();
-    const onCommandState = vi.fn();
-    registerPromptTracker(term, undefined, onCommandState);
-
-    handlers.get(133)?.("A");
-    expect(onCommandState).toHaveBeenLastCalledWith(false, undefined);
-    handlers.get(133)?.("B");
-    expect(onCommandState).toHaveBeenCalledTimes(1);
-    handlers.get(133)?.("C;claude");
-    expect(onCommandState).toHaveBeenLastCalledWith(true, {
-      cmdline: "claude",
-    });
-    handlers.get(133)?.("D;0");
-    expect(onCommandState).toHaveBeenLastCalledWith(false, { exitCode: 0 });
-  });
-
-  it("clears running state on a bare new prompt when D was lost", () => {
-    const { term, handlers } = makeFakeTerm();
-    const onCommandState = vi.fn();
-    registerPromptTracker(term, undefined, onCommandState);
-
-    handlers.get(133)?.("C;vim");
-    expect(onCommandState).toHaveBeenLastCalledWith(true, {
-      cmdline: "vim",
-    });
-    handlers.get(133)?.("A");
-    expect(onCommandState).toHaveBeenLastCalledWith(false, undefined);
-  });
-
-  it("carries the C command line through to the start callback", () => {
-    const { term, handlers } = makeFakeTerm();
-    const onCommandState = vi.fn();
-    registerPromptTracker(term, undefined, onCommandState);
-
-    handlers.get(133)?.("C;ping 127.0.0.1 -n 8");
-    expect(onCommandState).toHaveBeenLastCalledWith(true, {
-      cmdline: "ping 127.0.0.1 -n 8",
-    });
-  });
-
-  it("carries the D exit status through to the end callback", () => {
-    const { term, handlers } = makeFakeTerm();
-    const onCommandState = vi.fn();
-    registerPromptTracker(term, undefined, onCommandState);
-
-    handlers.get(133)?.("C;false");
-    handlers.get(133)?.("D;1");
-    expect(onCommandState).toHaveBeenLastCalledWith(false, { exitCode: 1 });
-
-    handlers.get(133)?.("C;true");
-    handlers.get(133)?.("D;0");
-    expect(onCommandState).toHaveBeenLastCalledWith(false, { exitCode: 0 });
-  });
-
-  it("omits marker info when a payload is missing or malformed", () => {
-    const { term, handlers } = makeFakeTerm();
-    const onCommandState = vi.fn();
-    registerPromptTracker(term, undefined, onCommandState);
-
-    // bash's PS0 marker carries no command line; a payload-less D carries no
-    // status (the shell was torn down, not a real finish).
-    handlers.get(133)?.("C");
-    expect(onCommandState).toHaveBeenLastCalledWith(true, undefined);
-
-    handlers.get(133)?.("D");
-    expect(onCommandState).toHaveBeenLastCalledWith(false, undefined);
-
-    handlers.get(133)?.("D;");
-    expect(onCommandState).toHaveBeenLastCalledWith(false, undefined);
-
-    handlers.get(133)?.("D;not-a-number");
-    expect(onCommandState).toHaveBeenLastCalledWith(false, undefined);
+describe("OSC 133 command marker", () => {
+  it.each([
+    ["A", { kind: "prompt" }],
+    ["B", { kind: "input" }],
+    ["C;printf '构建;继续'", { kind: "start", cmdline: "printf '构建;继续'" }],
+    ["C", { kind: "start" }],
+    ["D;0", { kind: "end", exitCode: 0 }],
+    ["D;-21", { kind: "end", exitCode: -21 }],
+    ["D", { kind: "end", exitCode: null }],
+    ["D;", null],
+    ["D;1.5", null],
+    ["D;not-a-number", null],
+    ["D;9007199254740992", null],
+    ["Done;0", null],
+  ])("parses %s", (data, marker) => {
+    expect(parseCommandMarker(data)).toEqual(marker);
   });
 });
 

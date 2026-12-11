@@ -6,6 +6,7 @@
     "src/styles/globals.css"
   ],
   "project": ["src/**/*.{ts,tsx}"],
+  "ignoreBinaries": ["rustup"],
   "ignoreDependencies": [
     "@fontsource-variable/inter",
     "@fontsource/fira-code",
