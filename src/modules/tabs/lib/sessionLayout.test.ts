@@ -57,21 +57,28 @@ describe("parseSessionLayout", () => {
     expect(clamped?.tabs[0]?.activeLeafIndex).toBe(0);
   });
 
-  it("caps tabs and drops split children below two", () => {
-    const single = parseSessionLayout({
+  it("skips oversized panes and preserves the selected surviving tab", () => {
+    const leaf = { kind: "leaf" };
+    const split = { kind: "split", dir: "row", children: [leaf, leaf] };
+    const parsed = parseSessionLayout({
       version: 1,
+      activeTabIndex: 2,
       tabs: [
-        {
-          paneTree: {
-            kind: "split",
-            dir: "col",
-            children: [{ kind: "leaf" }, { kind: "leaf" }],
-          },
-          activeLeafIndex: 0,
-        },
+        { paneTree: { ...split, children: [leaf, null] } },
+        { paneTree: { ...split, children: [split, split, leaf] } },
+        { paneTree: { ...split, children: [split, split] }, customTitle: "selected" },
+        { paneTree: leaf },
       ],
     });
-    expect(single).not.toBeNull();
+    expect(parsed?.tabs).toHaveLength(2);
+    expect(parsed?.activeTabIndex).toBe(0);
+    expect(parsed?.tabs[0]?.customTitle).toBe("selected");
+  });
+
+  it("remaps the selected tab after a broken entry and rejects fractional indexes", () => {
+    const tabs = [null, { paneTree: { kind: "leaf" } }, { paneTree: { kind: "leaf" } }];
+    expect(parseSessionLayout({ version: 1, tabs, activeTabIndex: 2 })?.activeTabIndex).toBe(1);
+    expect(parseSessionLayout({ version: 1, tabs, activeTabIndex: 0.5 })?.activeTabIndex).toBe(0);
   });
 
   it("keeps a whitelisted color tag and drops unknown ones", () => {
@@ -94,6 +101,12 @@ describe("parseSessionLayout", () => {
 });
 
 describe("serializeSessionLayout", () => {
+  it("keeps a valid active index when the selected tab exceeds the save limit", () => {
+    const tabs = Array.from({ length: 21 }, (_, i) => makeTab({ id: i + 1 }));
+    const layout = serializeSessionLayout(tabs, 21);
+    expect(layout?.tabs).toHaveLength(20);
+    expect(parseSessionLayout(layout)).toEqual(layout);
+  });
   it("captures tree, cwd, shell and active index", () => {
     const tabs = [
       makeTab({ id: 5, cwd: "F:/a" }),
@@ -167,6 +180,16 @@ describe("serializeSessionLayout", () => {
 });
 
 describe("buildTabsFromLayout", () => {
+  it("uses the selected leaf's actual directory ahead of an outdated tab label", () => {
+    let next = 3;
+    const { tabs } = buildTabsFromLayout({
+      version: 1,
+      activeTabIndex: 0,
+      tabs: [{ cwd: "F:/old", activeLeafIndex: 0, paneTree: { kind: "leaf", cwd: "F:/current" } }],
+    }, () => next++);
+    expect(tabs[0].cwd).toBe("F:/current");
+  });
+
   it("round-trips an explicit automatic shell and an unspecified shell", () => {
     const tab = makeTab({
       id: 5,

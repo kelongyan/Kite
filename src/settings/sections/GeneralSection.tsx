@@ -492,10 +492,8 @@ function FontFamilyField({
   const id = useId();
   const [draft, setDraft] = useState(value);
 
-  // Set by Escape so the blur it triggers reverts instead of committing. A ref
-  // rather than state: onBlur runs before React re-renders, so a state update
-  // would still be stale when the commit reads it.
-  const reverted = useRef(false);
+  // Programmatic blur runs before React renders the picked or reverted draft.
+  const skipBlurCommit = useRef(false);
 
   // A change from another window (settings is shared) must win over stale
   // local text, but not mid-edit.
@@ -615,9 +613,8 @@ function FontFamilyField({
         onBlur={() => {
           setEditing(false);
           setOpen(false);
-          if (reverted.current) {
-            reverted.current = false;
-            setDraft(value);
+          if (skipBlurCommit.current) {
+            skipBlurCommit.current = false;
           } else if (draft !== value) {
             onCommit(draft);
           }
@@ -634,9 +631,10 @@ function FontFamilyField({
               setHighlight((h) => (h - 1 + items.length) % items.length);
               return;
             }
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && items[highlight]) {
               e.preventDefault();
               pick(items[highlight]);
+              skipBlurCommit.current = true;
               e.currentTarget.blur();
               return;
             }
@@ -649,7 +647,8 @@ function FontFamilyField({
             if (open) {
               setOpen(false);
             } else {
-              reverted.current = true;
+              skipBlurCommit.current = true;
+              setDraft(value);
               e.currentTarget.blur();
             }
           }

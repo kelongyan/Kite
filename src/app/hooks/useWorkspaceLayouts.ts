@@ -117,6 +117,7 @@ export function useWorkspaceLayouts({
   }, [openWorkspace]);
 
   return {
+    captureLayout,
     saveWorkspace,
     openWorkspace,
     closeTabWithSnapshot,

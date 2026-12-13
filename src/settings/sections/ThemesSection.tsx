@@ -39,6 +39,9 @@ export function ThemesSection() {
     () => themes.filter((t) => t.variants[resolvedMode]),
     [themes, resolvedMode],
   );
+  const selectedId = visibleThemes.some((t) => t.id === themeId)
+    ? themeId
+    : DEFAULT_THEME_ID;
   const customIds = useMemo(
     () => new Set(customThemes.map((t) => t.id)),
     [customThemes],
@@ -148,7 +151,7 @@ export function ThemesSection() {
           const swatchFg = c?.foreground ?? "var(--foreground)";
           const swatchAccent = c?.primary ?? c?.accent ?? "var(--accent)";
           const swatchMuted = c?.muted ?? "var(--muted)";
-          const selected = themeId === t.id;
+          const selected = selectedId === t.id;
           const isCustom = customIds.has(t.id);
           return (
             <div

@@ -2,6 +2,7 @@
 //! release tag against the running version. Runs in Rust because the webview
 //! CSP deliberately blocks outbound network access.
 
+use semver::Version;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -25,47 +26,57 @@ struct ReleaseHit {
     page: &'static str,
 }
 
-/// Compare dot-separated numeric versions. A pre-release suffix ("0-beta.1")
-/// sorts below the same bare number. Returns true when `remote` is newer.
-fn is_newer_version(remote: &str, local: &str) -> bool {
-    fn parse(value: &str) -> Vec<(u64, Option<String>)> {
-        value
-            .trim()
-            .trim_start_matches(['v', 'V'])
-            .split('.')
-            .map(|part| {
-                let digits_len = part.chars().take_while(|c| c.is_ascii_digit()).count();
-                let numeric = part[..digits_len].parse::<u64>().unwrap_or(0);
-                let suffix = &part[digits_len..];
-                let pre = (!suffix.is_empty()).then(|| suffix.to_string());
-                (numeric, pre)
-            })
-            .collect()
+fn parse_version(value: &str) -> Option<Version> {
+    let value = value.trim();
+    if let Some(tag) = value.strip_prefix(['v', 'V']) {
+        return Version::parse(tag).ok();
     }
-
-    let (remote_parts, local_parts) = (parse(remote), parse(local));
-    for index in 0..remote_parts.len().max(local_parts.len()) {
-        let (remote_number, remote_suffix) = remote_parts.get(index).cloned().unwrap_or((0, None));
-        let (local_number, local_suffix) = local_parts.get(index).cloned().unwrap_or((0, None));
-        if remote_number != local_number {
-            return remote_number > local_number;
-        }
-        match (&remote_suffix, &local_suffix) {
-            (None, Some(_)) => return true,
-            (Some(_), None) => return false,
-            _ => {}
-        }
+    // Keep the legacy major.minor shorthand for unprefixed versions.
+    if value.matches('.').count() == 1 && value.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return Version::parse(&format!("{value}.0")).ok();
     }
-    false
+    Version::parse(value).ok()
 }
 
-fn choose_newest(hits: Vec<ReleaseHit>) -> Option<ReleaseHit> {
-    hits.into_iter().reduce(|best, candidate| {
-        if is_newer_version(&candidate.tag, &best.tag) {
-            candidate
-        } else {
-            best
+fn is_newer_version(remote: &str, local: &str) -> bool {
+    parse_version(remote)
+        .zip(parse_version(local))
+        .is_some_and(|(remote, local)| remote.cmp_precedence(&local).is_gt())
+}
+
+fn choose_newest(hits: &[ReleaseHit]) -> Option<&ReleaseHit> {
+    // max_by keeps the last equal item. Gitee comes first in the input.
+    hits.iter()
+        .rev()
+        .filter(|hit| hit.tag.starts_with(['v', 'V']))
+        .filter_map(|hit| Some((hit, parse_version(&hit.tag)?)))
+        .max_by(|(_, a), (_, b)| a.cmp_precedence(b))
+        .map(|(hit, _)| hit)
+}
+
+fn select_update(
+    gitee: Result<Vec<ReleaseHit>, String>,
+    github: Result<Vec<ReleaseHit>, String>,
+    local: &str,
+) -> Result<UpdateCheck, String> {
+    let mut hits = Vec::new();
+    let mut errors = Vec::new();
+    for source in [gitee, github] {
+        match source {
+            Ok(mut releases) => hits.append(&mut releases),
+            Err(error) => errors.push(error),
         }
+    }
+    let Some(best) = choose_newest(&hits) else {
+        return Err(if errors.is_empty() {
+            "No release sources returned a version tag".to_string()
+        } else {
+            errors.join("; ")
+        });
+    };
+    Ok(UpdateCheck {
+        latest: is_newer_version(&best.tag, local).then(|| best.tag.clone()),
+        releases_page: best.page,
     })
 }
 
@@ -106,7 +117,6 @@ fn fetch_gitee_releases(agent: &ureq::Agent) -> Result<Vec<ReleaseHit>, String> 
         .iter()
         .filter(|release| release.get("prerelease").and_then(Value::as_bool) != Some(true))
         .filter_map(|release| release.get("tag_name").and_then(Value::as_str))
-        .filter(|tag| tag.starts_with('v') || tag.starts_with('V'))
         .map(|tag| ReleaseHit {
             tag: tag.to_string(),
             page: GITEE_RELEASES_PAGE,
@@ -125,9 +135,6 @@ fn fetch_github_release(agent: &ureq::Agent) -> Result<Vec<ReleaseHit>, String> 
         .get("tag_name")
         .and_then(Value::as_str)
         .ok_or_else(|| "GitHub release response without tag_name".to_string())?;
-    if !tag.starts_with('v') && !tag.starts_with('V') {
-        return Ok(Vec::new());
-    }
     Ok(vec![ReleaseHit {
         tag: tag.to_string(),
         page: GITHUB_RELEASES_PAGE,
@@ -145,34 +152,11 @@ pub async fn check_for_update() -> Result<UpdateCheck, String> {
             .build()
             .into();
 
-        let mut hits = Vec::new();
-        let mut errors = Vec::new();
-        match fetch_gitee_releases(&agent) {
-            Ok(mut releases) => hits.append(&mut releases),
-            Err(error) => errors.push(error),
-        }
-        match fetch_github_release(&agent) {
-            Ok(mut releases) => hits.append(&mut releases),
-            Err(error) => errors.push(error),
-        }
-
-        let Some(best) = choose_newest(hits) else {
-            return Err(if errors.is_empty() {
-                "No release sources returned a version tag".to_string()
-            } else {
-                errors.join("; ")
-            });
-        };
-
-        let local = env!("CARGO_PKG_VERSION");
-        Ok(UpdateCheck {
-            latest: if is_newer_version(&best.tag, local) {
-                Some(best.tag)
-            } else {
-                None
-            },
-            releases_page: best.page,
-        })
+        select_update(
+            fetch_gitee_releases(&agent),
+            fetch_github_release(&agent),
+            env!("CARGO_PKG_VERSION"),
+        )
     })
     .await
     .map_err(|error| format!("join error: {error}"))?
@@ -180,7 +164,14 @@ pub async fn check_for_update() -> Result<UpdateCheck, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{choose_newest, is_newer_version, ReleaseHit};
+    use super::{is_newer_version, select_update, ReleaseHit};
+
+    fn hit(tag: &str, page: &'static str) -> ReleaseHit {
+        ReleaseHit {
+            tag: tag.into(),
+            page,
+        }
+    }
 
     #[test]
     fn compares_semver_segments() {
@@ -195,36 +186,100 @@ mod tests {
     }
 
     #[test]
-    fn chooses_newest_release_and_keeps_gitee_on_tie() {
-        let best = choose_newest(vec![
-            ReleaseHit {
-                tag: "v2.0.0".to_string(),
-                page: "gitee",
-            },
-            ReleaseHit {
-                tag: "v2.1.0".to_string(),
-                page: "github",
-            },
-            ReleaseHit {
-                tag: "v2.0.0".to_string(),
-                page: "gitee-tie",
-            },
-        ])
-        .unwrap();
-        assert_eq!(best.tag, "v2.1.0");
-        assert_eq!(best.page, "github");
+    fn orders_prerelease_identifiers_before_comparing_later_numbers() {
+        assert!(is_newer_version("2.1.0-rc.1", "2.1.0-beta.10"));
+        assert!(is_newer_version("2.1.0-beta.10", "2.1.0-beta.2"));
+        assert!(is_newer_version("2.1.0-beta.0", "2.1.0-beta"));
+        assert!(is_newer_version("2.1.0-beta.a", "2.1.0-beta.9"));
+    }
 
-        let tie = choose_newest(vec![
-            ReleaseHit {
-                tag: "v2.1.0".to_string(),
-                page: "gitee",
-            },
-            ReleaseHit {
-                tag: "v2.1.0".to_string(),
-                page: "github",
-            },
-        ])
+    #[test]
+    fn ignores_build_metadata_for_update_and_source_priority() {
+        assert!(!is_newer_version("2.1.0", "2.1.0+local.1"));
+        let result = select_update(
+            Ok(vec![hit("v2.1.0+mirror.1", "gitee")]),
+            Ok(vec![hit("v2.1.0", "github")]),
+            "2.1.0",
+        )
         .unwrap();
-        assert_eq!(tie.page, "gitee");
+        assert_eq!(result.releases_page, "gitee");
+        assert_eq!(result.latest, None);
+    }
+
+    #[test]
+    fn invalid_tags_cannot_mask_the_other_source() {
+        for tag in [
+            "v99.1",
+            "99.1.0",
+            "v99oops",
+            "v99..1",
+            "vv99.1.0",
+            "v99.1.0-01",
+            "v99.1.0+",
+        ] {
+            let invalid = || Ok(vec![hit(tag, "gitee")]);
+            let result =
+                select_update(invalid(), Ok(vec![hit("v2.1.0", "github")]), "2.0.0").unwrap();
+            assert_eq!(result.releases_page, "github", "{tag}");
+            assert!(
+                select_update(invalid(), Ok(vec![]), "2.0.0").is_err(),
+                "{tag}"
+            );
+        }
+    }
+
+    #[test]
+    fn uses_either_available_source_and_reports_both_failures() {
+        let github = select_update(
+            Err("Gitee unavailable".into()),
+            Ok(vec![hit("v2.1.0", "github")]),
+            "2.0.0",
+        )
+        .unwrap();
+        assert_eq!(github.latest.as_deref(), Some("v2.1.0"));
+        assert_eq!(github.releases_page, "github");
+
+        let gitee = select_update(
+            Ok(vec![
+                hit("v2.1.0", "gitee"),
+                hit("v2.2.0", "gitee"),
+                hit("v2.0.0", "gitee"),
+            ]),
+            Err("GitHub unavailable".into()),
+            "2.0.0",
+        )
+        .unwrap();
+        assert_eq!(gitee.latest.as_deref(), Some("v2.2.0"));
+        assert_eq!(gitee.releases_page, "gitee");
+
+        let failure = select_update(
+            Err("Gitee unavailable".into()),
+            Err("GitHub unavailable".into()),
+            "2.0.0",
+        );
+        assert_eq!(
+            failure.err().as_deref(),
+            Some("Gitee unavailable; GitHub unavailable")
+        );
+    }
+
+    #[test]
+    fn chooses_newest_release_and_keeps_gitee_on_tie() {
+        let best = select_update(
+            Ok(vec![hit("v2.0.0", "gitee")]),
+            Ok(vec![hit("v2.1.0", "github")]),
+            "2.0.0",
+        )
+        .unwrap();
+        assert_eq!(best.latest.as_deref(), Some("v2.1.0"));
+        assert_eq!(best.releases_page, "github");
+
+        let tie = select_update(
+            Ok(vec![hit("v2.1.0", "gitee")]),
+            Ok(vec![hit("v2.1.0", "github")]),
+            "2.0.0",
+        )
+        .unwrap();
+        assert_eq!(tie.releases_page, "gitee");
     }
 }

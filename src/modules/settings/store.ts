@@ -273,21 +273,38 @@ function removeRetiredShortcuts(map: Map<string, unknown>): boolean {
 // window can listen.
 const PREFS_CHANGED_EVENT = "kite://prefs-changed";
 
+let preferencesQueue = Promise.resolve();
+
+// Keep migration and each set/save/broadcast in order across webviews.
+function withPreferencesStore<T>(operation: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  if (locks) return locks.request(STORE_PATH, operation);
+
+  const result = preferencesQueue.then(operation);
+  preferencesQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 async function writePref<T>(key: string, value: T): Promise<void> {
   try {
-    await store.set(key, value);
-    await store.save();
+    await withPreferencesStore(async () => {
+      await store.set(key, value);
+      await store.save();
+      await emit(PREFS_CHANGED_EVENT, { key, value });
+    });
   } catch (error) {
-    // Setters are called with `void`, so a swallowed persistence failure
-    // reads as "the setting reverted by itself" in the settings window.
-    // Log loudly instead; the emit is skipped because nothing was written.
     console.error(`writePref ${key} failed:`, error);
-    return;
   }
-  await emit(PREFS_CHANGED_EVENT, { key, value });
 }
 
 export async function loadPreferences(): Promise<Preferences> {
+  return withPreferencesStore(readPreferences);
+}
+
+async function readPreferences(): Promise<Preferences> {
   // Single IPC roundtrip — fetching keys individually fans out to one
   // `plugin:store|get` per setting and is the dominant boot cost.
   let entries = await store.entries();
@@ -296,7 +313,8 @@ export async function loadPreferences(): Promise<Preferences> {
     entries = await legacyStore.entries();
     migratedFromLegacyStore = entries.length > 0;
   }
-  const map = new Map<string, unknown>(entries);
+  const original = new Map<string, unknown>(entries);
+  const map = new Map(original);
 
   // ── Schema migration ────────────────────────────────────────────────────
   // Stores created before versioning was introduced are treated as version 1
@@ -321,7 +339,6 @@ export async function loadPreferences(): Promise<Preferences> {
   }
   if (removeRetiredShortcuts(map)) migrated = true;
   if (migrated) {
-    map.set(KEY_VERSION, SETTINGS_VERSION);
     for (const key of REMOVED_BACKGROUND_KEYS) {
       await store.delete(key);
     }
@@ -335,8 +352,11 @@ export async function loadPreferences(): Promise<Preferences> {
       await store.delete(key);
     }
     for (const [k, v] of map) {
+      if (k === KEY_VERSION) continue;
+      if (!migratedFromLegacyStore && original.get(k) === v) continue;
       await store.set(k, v);
     }
+    await store.set(KEY_VERSION, SETTINGS_VERSION);
     await store.save();
   }
 
@@ -675,13 +695,19 @@ export async function onPreferencesChange(
     const mapped = map[key];
     if (mapped) cb(mapped, value);
   });
-  const unsubEvent = await listen<{ key: string; value: unknown }>(
-    PREFS_CHANGED_EVENT,
-    (e) => {
-      const mapped = map[e.payload.key];
-      if (mapped) cb(mapped, e.payload.value);
-    },
-  );
+  let unsubEvent: UnlistenFn;
+  try {
+    unsubEvent = await listen<{ key: string; value: unknown }>(
+      PREFS_CHANGED_EVENT,
+      (e) => {
+        const mapped = map[e.payload.key];
+        if (mapped) cb(mapped, e.payload.value);
+      },
+    );
+  } catch (error) {
+    unsubLocal();
+    throw error;
+  }
   return () => {
     unsubLocal();
     unsubEvent();

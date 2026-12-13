@@ -129,4 +129,15 @@ describe("tabActivityStore", () => {
     expect(state().leafStates.has(5)).toBe(false);
     expect(state().leafStates.get(6)?.state).toBe("working");
   });
+
+  it("keeps a new pulse after the previous tab visit acknowledged a bell", () => {
+    state().setLeafBell(5);
+    vi.advanceTimersByTime(500);
+    state().clearLeafState(5);
+    state().setLeafBell(5);
+    vi.advanceTimersByTime(500);
+    expect(state().leafStates.get(5)?.state).toBe("bell");
+    vi.advanceTimersByTime(500);
+    expect(state().leafStates.has(5)).toBe(false);
+  });
 });

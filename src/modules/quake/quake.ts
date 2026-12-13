@@ -1,5 +1,9 @@
 import { PhysicalPosition } from "@tauri-apps/api/dpi";
-import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  currentMonitor,
+  getAllWindows,
+  getCurrentWindow,
+} from "@tauri-apps/api/window";
 
 /**
  * Quake-style global toggle. The hotkey is registered system-wide (Win+`),
@@ -17,50 +21,48 @@ const HOTKEY = "Super+Backquote";
 let enabled = false;
 let registered = false;
 let animating = false;
-let blurHooked = false;
+let unlistenBlur: (() => void) | undefined;
+let registration = Promise.resolve();
 
-export async function applyQuakePreference(enable: boolean): Promise<void> {
-  if (enable === enabled) return;
+export function applyQuakePreference(enable: boolean): Promise<void> {
+  if (getCurrentWindow().label !== "main" || enable === enabled)
+    return registration;
   enabled = enable;
-  try {
-    const { register, unregister, isRegistered } = await import(
-      "@tauri-apps/plugin-global-shortcut"
-    );
-    if (enable) {
-      if (registered || (await isRegistered(HOTKEY))) {
-        registered = true;
-        // The OS registration survives a webview reload, but the focus hook
-        // does not: re-arm it so blur still retracts the window.
-        hookBlurOnce();
-        return;
-      }
-      await register(HOTKEY, toggleQuakeWindow);
-      registered = true;
-      hookBlurOnce();
-    } else if (registered) {
-      await unregister(HOTKEY);
-      registered = false;
-    }
-  } catch (e) {
-    // Re-registering after a webview reload can hit "already registered":
-    // the shortcut still works, so downgrade to a warning.
-    console.warn("[kite] quake hotkey setup failed:", e);
+  registration = registration.then(syncRegistration).catch((error) => {
+    if (enabled === enable) enabled = registered;
+    console.warn("[kite] quake hotkey setup failed:", error);
+  });
+  return registration;
+}
+
+async function syncRegistration(): Promise<void> {
+  if (registered === enabled) return;
+  const { register, unregister, isRegistered } = await import(
+    "@tauri-apps/plugin-global-shortcut"
+  );
+  if (enabled) {
+    // A registration left by a webview reload points at the old JS channel.
+    if (await isRegistered(HOTKEY)) await unregister(HOTKEY);
+    await register(HOTKEY, ({ state }) => {
+      if (state === "Pressed") void toggleQuakeWindow();
+    });
+    registered = true;
+    unlistenBlur = await getCurrentWindow().onFocusChanged(({ payload }) => {
+      if (!payload) void toggleQuakeWindow(true);
+    });
+  } else if (registered) {
+    await unregister(HOTKEY);
+    registered = false;
+    unlistenBlur?.();
+    unlistenBlur = undefined;
+    const win = getCurrentWindow();
+    if (!(await win.isVisible())) await win.show();
   }
 }
 
-function hookBlurOnce(): void {
-  if (blurHooked) return;
-  blurHooked = true;
-  // Quake convention: clicking away retracts the console. Only while the
-  // preference is on, and never mid-slide.
-  getCurrentWindow().onFocusChanged((focused) => {
-    if (!focused && enabled && !animating) void retractQuakeWindow();
-  });
-}
-
 type QuakeGeometry = {
-  win: ReturnType<typeof getCurrentWindow>;
   x: number;
+  y: number;
   topY: number;
   height: number;
 };
@@ -73,56 +75,57 @@ async function quakeGeometry(): Promise<QuakeGeometry | null> {
     currentMonitor().catch(() => null),
   ]);
   if (!size || !pos || !monitor) return null;
-  return { win, x: pos.x, topY: monitor.position.y, height: size.height };
+  return { x: pos.x, y: pos.y, topY: monitor.position.y, height: size.height };
 }
 
-async function toggleQuakeWindow(): Promise<void> {
-  if (animating) return;
-  const win = getCurrentWindow();
-  const visible = await win.isVisible().catch(() => true);
-  if (visible) {
-    await retractQuakeWindow();
-  } else {
-    await revealQuakeWindow();
-  }
-}
-
-async function revealQuakeWindow(): Promise<void> {
-  const geo = await quakeGeometry();
-  if (!geo) return;
-  const { win, x, topY, height } = geo;
+async function toggleQuakeWindow(blur = false): Promise<void> {
+  if (!enabled || animating) return;
   animating = true;
   try {
-    // Start fully off-screen, then slide down into place.
-    await win.setPosition(new PhysicalPosition(x, topY - height));
-    await win.show();
-    await slide(x, topY - height, topY);
-    await win.setFocus();
+    // The settings dialog is owned by main. Hiding its owner hides the dialog too.
+    if (blur && (await getAllWindows()).some((w) => w.label === "settings"))
+      return;
+    const win = getCurrentWindow();
+    const visible = await win.isVisible();
+    if (blur && !visible) return;
+    const geo = matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? null
+      : await quakeGeometry();
+    if (!enabled) return;
+    if (visible) {
+      try {
+        if (geo) await slide(geo.x, geo.y, geo.topY - geo.height);
+        if (enabled) await win.hide();
+      } finally {
+        // The window-state plugin persists the position even when hidden.
+        if (geo) await win.setPosition(new PhysicalPosition(geo.x, geo.y));
+        if (!enabled) await win.show();
+      }
+    } else {
+      if (geo) {
+        try {
+          await win.setPosition(
+            new PhysicalPosition(geo.x, geo.topY - geo.height),
+          );
+          await win.show();
+          await slide(geo.x, geo.topY - geo.height, geo.topY);
+        } catch (error) {
+          await win.setPosition(new PhysicalPosition(geo.x, geo.y));
+          throw error;
+        }
+      } else {
+        await win.show();
+      }
+      await win.setFocus();
+    }
+  } catch (error) {
+    console.warn("[kite] quake window transition failed:", error);
   } finally {
     animating = false;
   }
 }
 
-async function retractQuakeWindow(): Promise<void> {
-  const geo = await quakeGeometry();
-  if (!geo) return;
-  const { win, x, topY, height } = geo;
-  animating = true;
-  try {
-    await slide(x, topY, topY - height);
-    await win.hide();
-    // Park off-screen so the next reveal starts from the top.
-    await win.setPosition(new PhysicalPosition(x, topY - height));
-  } finally {
-    animating = false;
-  }
-}
-
-async function slide(
-  x: number,
-  fromY: number,
-  toY: number,
-): Promise<void> {
+async function slide(x: number, fromY: number, toY: number): Promise<void> {
   const win = getCurrentWindow();
   const steps = Math.max(1, Math.round(SLIDE_MS / TICK_MS));
   for (let i = 1; i <= steps; i++) {

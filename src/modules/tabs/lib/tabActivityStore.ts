@@ -67,17 +67,16 @@ export const useTabActivityStore = create<TabActivityState>((set, get) => ({
       return { leafStates: next };
     }),
   setLeafBell: (leafId) => {
+    // Command badges take priority. Coalesce repeated bells into one pulse.
+    if (get().leafStates.has(leafId)) return;
+    const pulse: LeafCommandState = { state: "bell" };
     set((s) => {
-      const prev = s.leafStates.get(leafId);
-      if (prev?.state === "bell") return s;
       const next = new Map(s.leafStates);
-      next.set(leafId, { state: "bell" });
+      next.set(leafId, pulse);
       return { leafStates: next };
     });
-    // One pulse, then gone unless a newer state took over.
     setTimeout(() => {
-      const current = get().leafStates.get(leafId);
-      if (current?.state === "bell") get().clearLeafState(leafId);
+      if (get().leafStates.get(leafId) === pulse) get().clearLeafState(leafId);
     }, BELL_PULSE_MS);
   },
   clearLeafState: (leafId) =>

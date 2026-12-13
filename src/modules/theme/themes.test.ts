@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { getDefaultTheme, listBuiltinThemes } from "./themes";
+import { assert, describe, expect, it, vi } from "vitest";
+import { applyTheme, clearTheme } from "./applyTheme";
+import { getBuiltinTheme, getDefaultTheme, listBuiltinThemes } from "./themes";
 import {
   DEFAULT_THEME_ID,
   normalizeThemeId,
@@ -35,6 +36,34 @@ describe("builtin themes", () => {
 
   it("resolves the default theme from the shipped list", () => {
     expect(getDefaultTheme().id).toBe(DEFAULT_THEME_ID);
+  });
+
+  it("clears single-mode overrides until their mode returns", () => {
+    const style = new Map<string, string>();
+    vi.stubGlobal("document", {
+      documentElement: {
+        style: {
+          setProperty: style.set.bind(style),
+          removeProperty: style.delete.bind(style),
+        },
+      },
+    });
+    try {
+      for (const mode of ["dark", "light"] as const) {
+        const theme = getBuiltinTheme(`one-${mode}`);
+        assert.isDefined(theme);
+        applyTheme(theme, mode);
+        const background = style.get("--terminal-background");
+        expect(background).toBeTruthy();
+        applyTheme(theme, mode === "dark" ? "light" : "dark");
+        expect(style.size).toBe(0);
+        applyTheme(theme, mode);
+        expect(style.get("--terminal-background")).toBe(background);
+      }
+    } finally {
+      clearTheme();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("falls back retired ids to the default theme", () => {

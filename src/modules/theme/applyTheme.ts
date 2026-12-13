@@ -63,7 +63,7 @@ let lastApplied: string | null = null;
 
 export function applyTheme(theme: Theme, mode: ThemeMode): void {
   const root = document.documentElement;
-  const variant = theme.variants[mode] ?? theme.variants.dark ?? theme.variants.light;
+  const variant = theme.variants[mode];
   if (!variant) {
     clearTheme();
     return;

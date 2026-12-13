@@ -6,9 +6,8 @@ import {
   useMemo,
   useState,
 } from "react";
+import { usePreferencesStore } from "@/modules/settings/preferences";
 import {
-  loadPreferences,
-  onPreferencesChange,
   setTheme as persistTheme,
   setThemeId as persistThemeId,
   type ThemePref,
@@ -86,10 +85,10 @@ export function ThemeProvider({
   children,
   defaultMode = "system",
 }: ThemeProviderProps) {
-  const [mode, setModeState] = useState<ThemePref>(() =>
-    readFastMode(defaultMode),
-  );
-  const [themeId, setThemeIdState] = useState<string>(() => readFastThemeId());
+  const [fastMode, setFastMode] = useState(() => readFastMode(defaultMode));
+  const [fastId, setFastId] = useState(readFastThemeId);
+  const mode = usePreferencesStore((s) => (s.hydrated ? s.theme : fastMode));
+  const themeId = usePreferencesStore((s) => (s.hydrated ? s.themeId : fastId));
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [customThemes, setCustomThemes] = useState<Theme[]>([]);
   const [systemDark, setSystemDark] = useState<boolean>(() =>
@@ -99,43 +98,37 @@ export function ThemeProvider({
   );
 
   useEffect(() => {
-    let alive = true;
-    void loadPreferences().then((p) => {
-      if (!alive) return;
-      setModeState(p.theme);
-      setThemeIdState(p.themeId);
-      writeFastMode(p.theme);
-      writeFastThemeId(p.themeId);
+    void usePreferencesStore.getState().init().catch((error) => {
+      console.error("Theme preferences hydration failed:", error);
     });
-    const unlistenP = onPreferencesChange((key, value) => {
-      if (
-        key === "theme" &&
-        (value === "system" || value === "light" || value === "dark")
-      ) {
-        setModeState(value);
-        writeFastMode(value);
-      } else if (key === "themeId" && typeof value === "string") {
-        setThemeIdState(value);
-        writeFastThemeId(value);
-      }
-    });
-    return () => {
-      alive = false;
-      void unlistenP.then((fn) => fn());
-    };
   }, []);
 
   useEffect(() => {
+    writeFastMode(mode);
+    writeFastThemeId(themeId);
+  }, [mode, themeId]);
+
+  useEffect(() => {
     let alive = true;
-    void listCustomThemes().then((list) => {
-      if (alive) setCustomThemes(list);
+    let revision = 0;
+    const refresh = async () => {
+      const request = ++revision;
+      try {
+        const list = await listCustomThemes();
+        if (alive && request === revision) setCustomThemes(list);
+      } catch (error) {
+        console.error("Custom themes load failed:", error);
+      }
+    };
+    const unlisten = onCustomThemesChange(refresh).catch((error) => {
+      console.error("Custom themes subscription failed:", error);
     });
-    const unlisten = onCustomThemesChange(() => {
-      void listCustomThemes().then((list) => setCustomThemes(list));
+    void unlisten.then(() => {
+      if (alive) void refresh();
     });
     return () => {
       alive = false;
-      void unlisten.then((fn) => fn());
+      void unlisten.then((stop) => stop?.());
     };
   }, []);
 
@@ -185,16 +178,16 @@ export function ThemeProvider({
   }, [effectiveId, resolvedMode, customThemes]);
 
   const setMode = useCallback((next: ThemePref) => {
-    setModeState(next);
-    writeFastMode(next);
+    setFastMode(next);
+    usePreferencesStore.setState({ theme: next });
     void persistTheme(next);
   }, []);
 
   const setThemeId = useCallback((id: string) => {
     const normalizedId = normalizeThemeId(id);
     setPreviewId(null);
-    setThemeIdState(normalizedId);
-    writeFastThemeId(normalizedId);
+    setFastId(normalizedId);
+    usePreferencesStore.setState({ themeId: normalizedId });
     void persistThemeId(normalizedId);
   }, []);
 

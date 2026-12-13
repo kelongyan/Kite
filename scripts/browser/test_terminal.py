@@ -108,6 +108,97 @@ class TerminalBrowserTests(unittest.TestCase):
         rows, cols = self.query(f"\x1b7{CSI}9999;9999H{CSI}6n\x1b8", CPR, pty)
         return cols, rows
 
+    def test_external_directory_keeps_running_tabs(self):
+        self.send(f"{OSC}133;C;build\a")
+        self.page.evaluate(r"terminalProbe.openDirectory('D:\\two')")
+        expect(self.page.get_by_role("tab")).to_have_count(2)
+        self.wait_for("() => terminalProbe.ptys.length === 2", "directory PTY")
+        self.assertEqual(self.page.evaluate("terminalProbe.ptys[1].cwd"), "D:/two")
+        self.assertFalse(self.page.evaluate("terminalProbe.ptys[0].closed"))
+        self.page.get_by_role("tab").first.click()
+        self.assertTrue(self.grid()[0] > 0)
+
+    def test_secondary_window_keeps_literal_path_and_main_snapshot(self):
+        self.page.evaluate("""() => {
+          sessionStorage.windowLabel = 'main-2';
+          sessionStorage.preferences = JSON.stringify({sessionRestore: true, sessionLayout: 'primary'});
+        }""")
+        self.page.goto(self.url + "?cwd=D:/work%2520folder%20%2B%20%E6%B5%8B%E8%AF%95")
+        self.wait_for("() => terminalProbe.ptys.length === 1", "secondary PTY")
+        self.assertEqual(self.page.evaluate("terminalProbe.ptys[0].cwd"), "D:/work%20folder + 测试")
+        self.page.get_by_title("新建标签", exact=True).click()
+        self.wait_for("() => terminalProbe.ptys.length === 2", "new home PTY")
+        self.assertEqual(self.page.evaluate("terminalProbe.ptys[1].cwd"), "C:/test-home")
+        self.page.wait_for_timeout(1000)  # Past the layout save debounce.
+        self.assertEqual(self.page.evaluate("terminalProbe.preferences.sessionLayout"), "primary")
+
+    def test_restore_finishes_before_first_spawn_and_save(self):
+        self.page.evaluate("""() => {
+          sessionStorage.holdRestore = '1';
+          sessionStorage.preferences = JSON.stringify({sessionRestore: true, sessionLayout: {
+            version: 1, activeTabIndex: 1, tabs: ['D:/cold', 'D:/active'].map(cwd => ({
+              paneTree: {kind: 'leaf', cwd}, activeLeafIndex: 0
+            }))
+          }});
+        }""")
+        self.page.reload(wait_until="commit")
+        self.wait_for("() => !!window.terminalProbe?.resumeRestore", "pending restore")
+        self.page.wait_for_timeout(1000)
+        self.assertEqual(self.page.evaluate("terminalProbe.ptys.length"), 0)
+        self.page.evaluate("terminalProbe.resumeRestore()")
+        expect(self.page.get_by_role("tab")).to_have_count(2)
+        self.wait_for("() => terminalProbe.ptys.length === 1", "restored active PTY")
+        self.assertEqual(self.page.evaluate("terminalProbe.ptys[0].cwd"), "D:/active")
+
+    def test_failed_restore_opens_shell_without_overwriting_snapshot(self):
+        self.page.evaluate("""() => {
+          sessionStorage.failRestore = '1';
+          sessionStorage.preferences = JSON.stringify({sessionRestore: true, sessionLayout: {
+            version: 1, activeTabIndex: 0, tabs: [{paneTree: {kind: 'leaf', cwd: 'D:/saved'}}]
+          }});
+        }""")
+        self.page.reload()
+        self.wait_for("() => terminalProbe.ptys.length === 1", "fallback shell")
+        self.send(f"{OSC}7;file:///C:/test-home\a")
+        self.page.wait_for_timeout(1000)
+        self.assertEqual(self.page.evaluate("terminalProbe.preferences.sessionLayout.tabs[0].paneTree.cwd"),
+                         "D:/saved")
+        for enabled in (False, True):
+            self.page.evaluate("""value => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+              event: 'kite://prefs-changed', payload: {key: 'sessionRestore', value}
+            })""", enabled)
+            self.page.evaluate("() => new Promise(requestAnimationFrame)")
+        self.wait_for("() => terminalProbe.preferences.sessionLayout.tabs[0].paneTree.cwd === 'C:/test-home'",
+                      "save after explicitly re-enabling session restore")
+
+    def test_zoomed_pane_follows_keyboard_focus(self):
+        self.page.emulate_media(color_scheme="light", reduced_motion="reduce")
+        self.page.keyboard.press("Control+=")
+        self.page.keyboard.press("Control+d")
+        self.wait_for("() => terminalProbe.ptys.length === 2", "split PTY")
+        self.page.keyboard.press("Control+Shift+Enter")
+        panes = self.page.locator("[data-pane-leaf]")
+        expect(panes).to_have_count(1)
+        second = panes.get_attribute("data-pane-leaf")
+        self.page.keyboard.press("Control+]")
+        expect(panes).not_to_have_attribute("data-pane-leaf", second)
+        expect(panes.locator("textarea:visible")).to_be_focused()
+        self.page.keyboard.press("k")
+        self.wait_for("() => terminalProbe.ptys[0].writes.includes('k')", "key in the visible pane")
+        self.page.keyboard.press("Control+Shift+Enter")
+        expect(panes).to_have_count(2)
+        self.assertEqual(self.page.evaluate("terminalProbe.ptys.length"), 2)
+
+    def test_background_bell_respects_command_status(self):
+        self.page.get_by_title("新建标签", exact=True).click()
+        first = self.page.get_by_role("tab").first
+        self.send("\a")
+        expect(first.locator(".kite-tab-bell-dot")).to_have_count(1, timeout=1500)
+        self.send(f"{OSC}133;C;build\a\a")
+        expect(first.locator(".kite-tab-running-dot")).to_have_count(1)
+        self.send(f"{OSC}133;D;0\a\a")
+        expect(first.locator(".kite-dot-ok")).to_have_count(1)
+
     def fitted_grid(self, stage):
         deadline = time.monotonic() + TIMEOUT_MS / 1000
         previous = None

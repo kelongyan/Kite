@@ -1,0 +1,6 @@
+{
+  "identifier": "quake",
+  "description": "Slide and hide the primary terminal for the Quake hotkey.",
+  "windows": ["main"],
+  "permissions": ["core:window:allow-hide", "core:window:allow-set-position"]
+}

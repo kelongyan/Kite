@@ -2200,6 +2200,7 @@ dependencies = [
  "objc2-foundation",
  "portable-pty",
  "proptest",
+ "semver",
  "serde",
  "serde_json",
  "tauri",
