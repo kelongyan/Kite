@@ -30,6 +30,7 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 semver = "1"
 ureq = "3"
+sha2 = "0.10"
 # Pin the webview: a shared-dep resolution bump (ureq etc.) must not drag
 # the renderer to a version the app has never shipped with.
 wry = "=0.55.1"
