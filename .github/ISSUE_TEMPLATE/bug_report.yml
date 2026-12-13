@@ -12,7 +12,7 @@ body:
     attributes:
       label: Kite version
       description: From Settings → About, or the title bar.
-      placeholder: "2.0.0"
+      placeholder: "2.0.1"
     validations:
       required: true
 
