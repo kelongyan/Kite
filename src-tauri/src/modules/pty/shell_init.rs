@@ -665,7 +665,7 @@ mod windows {
         Failed,
     }
 
-    /// `wsl.exe -l -q` prints UTF-16LE with a BOM (older builds) or UTF-8;
+    /// `wsl.exe -l -q` prints UTF-16LE (with or without BOM) or UTF-8;
     /// decode either, one distro per line. Runs synchronously, so the child
     /// is killed after a short timeout: a wedged WSL service would otherwise
     /// hang the caller for good.
@@ -676,8 +676,9 @@ mod windows {
         let Some(output) = run_with_timeout(&exe, WSL_LIST_TIMEOUT) else {
             return WslQuery::Failed;
         };
-        // A non-zero exit (wsl installed but no distro, service error that
-        // failed fast) is a real answer from the binary, not a hang.
+        if !output.status.success() {
+            return WslQuery::Failed;
+        }
         let text = decode_wsl_output(&output.stdout);
         let distros = text
             .lines()
@@ -789,8 +790,10 @@ mod windows {
     }
 
     fn decode_wsl_output(bytes: &[u8]) -> String {
-        if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
-            let units: Vec<u16> = bytes[2..]
+        if bytes.starts_with(&[0xff, 0xfe]) || bytes.contains(&0) {
+            let units: Vec<u16> = bytes
+                .strip_prefix(&[0xff, 0xfe])
+                .unwrap_or(bytes)
                 .as_chunks::<2>()
                 .0
                 .iter()
@@ -938,11 +941,12 @@ mod windows {
                 )
                 .collect();
             assert_eq!(decode_wsl_output(&utf16), "Ubuntu\r\nDebian\r\n");
+            assert_eq!(decode_wsl_output(&utf16[2..]), "Ubuntu\r\nDebian\r\n");
             assert_eq!(decode_wsl_output(b"Ubuntu\n"), "Ubuntu\n");
         }
 
         #[test]
-        fn powershell_profile_preserves_user_command_lookup() {
+        fn powershell_profile_preserves_user_command_lookup_and_reports_status() {
             use std::os::windows::process::CommandExt;
             use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -961,12 +965,25 @@ $ExecutionContext.InvokeCommand.PreCommandLookupAction = $lookup
 Test-KiteLookup
 if (-not $global:lookupSeen) { exit 1 }
 if (-not [object]::ReferenceEquals($lookup, $ExecutionContext.InvokeCommand.PreCommandLookupAction)) { exit 2 }
+$global:LASTEXITCODE = 7
+Get-Location | Out-Null
+$successPrompt = prompt
+if ($successPrompt -notmatch '133;D;0\x1b' -or $LASTEXITCODE -ne 7) { exit 3 }
+$global:LASTEXITCODE = 0
+Get-Item -LiteralPath .\absent -ErrorAction SilentlyContinue
+$failurePrompt = prompt
+if ($failurePrompt -notmatch '133;D;1\x1b' -or $LASTEXITCODE -ne 0) { exit 4 }
+& "$env:SystemRoot\System32\cmd.exe" /d /c exit 7
+$nativePrompt = prompt
+if ($nativePrompt -notmatch '133;D;7\x1b' -or $LASTEXITCODE -ne 7) { exit 5 }
+exit 0
 "#;
             let status = std::process::Command::new(super::super::windows_shell_path())
                 .current_dir(dir.path())
                 .creation_flags(CREATE_NO_WINDOW)
                 .env_clear()
                 .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
+                .env("PATHEXT", ".EXE")
                 .env("USERPROFILE", dir.path())
                 .env("TEMP", dir.path())
                 .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
@@ -983,7 +1000,7 @@ if (-not [object]::ReferenceEquals($lookup, $ExecutionContext.InvokeCommand.PreC
                 .unwrap();
             assert!(
                 status.success(),
-                "PowerShell lookup check returned {status}"
+                "PowerShell profile check returned {status}"
             );
         }
     }

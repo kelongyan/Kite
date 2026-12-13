@@ -240,7 +240,6 @@ function startLeafCommand(leafId: number, s: Session, cmdline?: string): void {
       if (s.disposed || s.visibleNow || s.hasSlot || !s.container) return;
       if (s.command !== command) return;
       bindLeafToSlot(leafId, s);
-      parkLeafSlot(leafId);
     }, 0);
   }
 }
@@ -581,12 +580,15 @@ function bindLeafToSlot(leafId: number, s: Session): void {
   if (!slot) {
     s.bindRetry = requestAnimationFrame(() => {
       s.bindRetry = null;
-      if (!s.disposed && s.visibleNow && !s.hasSlot) bindLeafToSlot(leafId, s);
+      if (!s.disposed && !s.hasSlot && (s.visibleNow || leafBusy(s))) {
+        bindLeafToSlot(leafId, s);
+      }
     });
     return;
   }
   s.snapshot = null;
   s.hasSlot = true;
+  if (!s.visibleNow) parkLeafSlot(leafId);
 }
 
 function unbindLeafFromSlot(leafId: number, s: Session): void {

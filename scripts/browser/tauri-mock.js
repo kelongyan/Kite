@@ -4,6 +4,7 @@
   const callbacks = new Map();
   const listeners = new Map();
   const ptys = [];
+  const label = sessionStorage.getItem("windowLabel") ?? "main";
   let nextId = 1;
   const preferences = {
     _version: 11,
@@ -11,11 +12,12 @@
     terminalFontSize: 14,
     terminalWebglEnabled: true,
     terminalCursorAnimation: "smooth",
+    ...JSON.parse(sessionStorage.getItem("preferences") ?? "{}"),
   };
 
   function emit(event, payload) {
-    for (const [id, name] of listeners) {
-      if (name === event) callbacks.get(id)({ event, id, payload });
+    for (const [id, listener] of listeners) {
+      if (listener.event === event) callbacks.get(id)({ event, id, payload });
     }
   }
 
@@ -25,8 +27,11 @@
       case "pty_open": {
         const deliver = callbacks.get(args.onData.id);
         if (!deliver) throw new Error("pty_open has no registered data Channel");
-        return ptys.push({ deliver, index: 0, writes: [], sizes: [[args.cols, args.rows]] });
+        return ptys.push({ deliver, cwd: args.cwd, shell: args.shell, index: 0, writes: [], sizes: [[args.cols, args.rows]] });
       }
+      case "pty_close":
+        ptys[args.id - 1].closed = true;
+        break;
       case "pty_write": {
         const id = Number(new Headers(options.headers).get("x-pty-id"));
         ptys[id - 1].writes.push(decoder.decode(args));
@@ -45,12 +50,18 @@
       case "plugin:store|entries":
         return Object.entries(preferences);
       case "plugin:store|get":
+        if (args.key === "sessionLayout" && sessionStorage.getItem("failRestore")) {
+          throw new Error("Layout unavailable");
+        }
+        if (args.key === "sessionLayout" && sessionStorage.getItem("holdRestore")) {
+          await new Promise(resolve => { window.terminalProbe.resumeRestore = resolve; });
+        }
         return [preferences[args.key], Object.hasOwn(preferences, args.key)];
       case "plugin:store|set":
         preferences[args.key] = args.value;
         break;
       case "plugin:event|listen":
-        listeners.set(args.handler, args.event);
+        listeners.set(args.handler, args);
         return args.handler;
       case "plugin:event|unlisten":
         listeners.delete(args.eventId);
@@ -64,7 +75,7 @@
 
   window.__TAURI_INTERNALS__ = {
     invoke,
-    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+    metadata: { currentWindow: { label }, currentWebview: { label } },
     transformCallback(callback, once) {
       const id = nextId++;
       callbacks.set(id, (message) => {
@@ -83,6 +94,14 @@
   const encoder = new TextEncoder();
   window.terminalProbe = {
     ptys,
+    preferences,
+    openDirectory(path) {
+      for (const [id, { event, target }] of listeners) {
+        if (event === "kite:open-launch-dir" && target?.label === label) {
+          callbacks.get(id)({ event, id, payload: path });
+        }
+      }
+    },
     send(id, data) {
       const pty = ptys[id - 1];
       const start = pty.writes.length;

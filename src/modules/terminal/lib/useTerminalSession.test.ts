@@ -98,6 +98,10 @@ describe("live PTY terminal activity", () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     vi.stubGlobal("document", { fonts: { ready: Promise.resolve() } });
+    vi.stubGlobal("requestAnimationFrame", (retry: () => void) =>
+      setTimeout(retry, 16),
+    );
+    vi.stubGlobal("cancelAnimationFrame", clearTimeout);
     vi.mocked(openPty).mockReset().mockResolvedValue(pty);
     preferences.terminalShell = "";
     activity.length = 0;
@@ -131,8 +135,6 @@ describe("live PTY terminal activity", () => {
   });
 
   it("keeps incoming bytes with the waiting leaf until a slot can change owners", async () => {
-    vi.stubGlobal("requestAnimationFrame", (retry: () => void) => setTimeout(retry, 16));
-    vi.stubGlobal("cancelAnimationFrame", clearTimeout);
     vi.mocked(acquireSlot).mockReturnValueOnce(null);
     renderSession(true);
     await vi.advanceTimersByTimeAsync(0);
@@ -143,6 +145,37 @@ describe("live PTY terminal activity", () => {
     const text = replayed.map(bytes => new TextDecoder().decode(bytes));
     expect(text).toEqual(["old\x1b[?1049l\r\nshell> "]);
     expect(openPty).toHaveBeenCalledOnce();
+  });
+
+  it("retries a draining slot for a hidden running command and parks it", async () => {
+    renderSession(true);
+    await vi.advanceTimersByTimeAsync(0);
+    renderSession(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getLiveSlotForLeaf(leafId)).toBeNull();
+    vi.mocked(acquireSlot).mockReturnValueOnce(null);
+    vi.mocked(parkLeafSlot).mockClear();
+
+    const output = "\x1b]133;C;build\x07\x1b[6n";
+    send(output);
+    await vi.advanceTimersByTimeAsync(17);
+    expect(replayed).toEqual([encode(output)]);
+    expect(getLiveSlotForLeaf(leafId)).toBe(slot);
+    expect(parkLeafSlot).toHaveBeenCalledOnce();
+    expect(openPty).toHaveBeenCalledOnce();
+  });
+
+  it("stops waiting for a hidden slot when the command finishes", async () => {
+    renderSession(false);
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(acquireSlot).mockReturnValueOnce(null);
+    send("\x1b]133;C;build\x07");
+    await vi.advanceTimersByTimeAsync(1);
+    send("\x1b]133;D;0\x07");
+    await vi.advanceTimersByTimeAsync(16);
+    expect(acquireSlot).toHaveBeenCalledOnce();
+    expect(parkLeafSlot).not.toHaveBeenCalled();
+    expect(replayed).toEqual([]);
   });
 
   it("restores the PTY's negotiated text width before replaying its cold output", async () => {

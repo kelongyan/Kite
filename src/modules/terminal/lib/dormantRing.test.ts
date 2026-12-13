@@ -70,6 +70,12 @@ describe("DormantRing", () => {
     expect(afterNotice).toBe("clean line");
   });
 
+  it("keeps the first complete line when eviction ends on a newline", () => {
+    const ring = new DormantRing(16, 8);
+    ring.push(enc.encode("dropped\nfirst\r\nsecond\r\n"));
+    expect(drainToString(ring)).toMatch(/first\r\nsecond\r\n$/);
+  });
+
   it("skips the partial line inside the first surviving block", () => {
     const ring = new DormantRing(24, 8);
     ring.push(enc.encode("12345678"));

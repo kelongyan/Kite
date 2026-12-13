@@ -20,14 +20,21 @@ export const usePreferencesStore = create<State>((set) => ({
   init: () => {
     if (initPromise) return initPromise;
     initPromise = (async () => {
+      let unsubscribe: (() => void) | undefined;
+      let pending: Partial<Preferences> | null = {};
       try {
-        const prefs = await loadPreferences();
-        set({ ...prefs, hydrated: true });
-        void onPreferencesChange((key, value) => {
-          set({ [key]: value } as Partial<State>);
+        unsubscribe = await onPreferencesChange((key, value) => {
+          const change = { [key]: value } as Partial<Preferences>;
+          if (pending) Object.assign(pending, change);
+          else set(change);
         });
+        const prefs = await loadPreferences();
+        const initial = { ...prefs, ...pending, hydrated: true };
+        pending = null;
+        set(initial);
       } catch (e) {
         initPromise = null;
+        unsubscribe?.();
         throw e;
       }
     })();

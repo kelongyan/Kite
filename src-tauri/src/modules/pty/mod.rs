@@ -9,7 +9,7 @@ mod text_width;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 
 use portable_pty::PtySize;
@@ -20,6 +20,7 @@ use session::Session;
 
 pub struct PtyState {
     sessions: RwLock<HashMap<u32, Arc<Session>>>,
+    opening: Mutex<HashMap<u32, String>>,
     // Starts at 1 so freshly-handed-out ids are never 0, which the frontend
     // sometimes treats as "unset". Increments monotonically; never reused.
     next_id: AtomicU32,
@@ -29,12 +30,19 @@ impl Default for PtyState {
     fn default() -> Self {
         Self {
             sessions: RwLock::new(HashMap::new()),
+            opening: Mutex::new(HashMap::new()),
             next_id: AtomicU32::new(1),
         }
     }
 }
 
 impl PtyState {
+    fn begin_open(&self, label: &str) -> u32 {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.opening.lock().unwrap().insert(id, label.to_owned());
+        id
+    }
+
     pub(super) fn take(&self, id: u32) -> Option<Arc<Session>> {
         self.sessions.write().unwrap().remove(&id)
     }
@@ -55,10 +63,10 @@ pub async fn pty_open(
     on_data: Channel<Response>,
     on_exit: Channel<i32>,
 ) -> Result<u32, String> {
-    let cwd = spawn_cwd_or_home(cwd.as_deref());
-    let id = state.next_id.fetch_add(1, Ordering::Relaxed);
+    let id = state.begin_open(window.label());
     let owner_label = window.label().to_string();
-    let session = tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let cwd = spawn_cwd_or_home(cwd.as_deref());
         session::spawn(
             id,
             app,
@@ -73,33 +81,31 @@ pub async fn pty_open(
             owner_label,
         )
     })
-    .await
-    .map_err(|e| {
-        log::error!("pty_open join failed: {e}");
-        e.to_string()
-    })?
-    .map_err(|e| {
-        log::error!("pty_open failed: {e}");
-        e
-    })?;
-    state.sessions.write().unwrap().insert(id, session);
-    // The shell can exit before this insert (instant failure, `exit` in an rc
-    // file); the waiter's reap then ran with the id absent. Re-check and reap
-    // so the pseudoconsole isn't stranded.
-    let exited = state
-        .sessions
-        .read()
-        .unwrap()
-        .get(&id)
-        .map(|s| s.exited.load(Ordering::Acquire))
-        .unwrap_or(false);
-    if exited {
-        if let Some(s) = state.take(id) {
-            thread::Builder::new()
-                .name(format!("kite-pty-drop-{id}"))
-                .spawn(move || session::drop_session(s))
-                .expect("spawn pty drop thread");
+    .await;
+    // Reaping may have cancelled this open while the native shell was starting.
+    // Hold the same lock through insertion so a reap cannot miss both maps.
+    let mut opening = state.opening.lock().unwrap();
+    let cancelled = opening.remove(&id).is_none();
+    let session = result
+        .map_err(|e| {
+            log::error!("pty_open join failed: {e}");
+            e.to_string()
+        })?
+        .map_err(|e| {
+            log::error!("pty_open failed: {e}");
+            e
+        })?;
+    let mut sessions = state.sessions.write().unwrap();
+    // The child can exit before registration. Its waiter takes the same write lock.
+    if cancelled || session.exited.load(Ordering::Acquire) {
+        drop(sessions);
+        drop(opening);
+        tauri::async_runtime::spawn_blocking(move || session::drop_session(session));
+        if cancelled {
+            return Err("PTY owner closed while opening".to_string());
         }
+    } else {
+        sessions.insert(id, session);
     }
     log::info!("pty opened id={id} cols={cols} rows={rows}");
     Ok(id)
@@ -341,11 +347,14 @@ fn drain_owned_by<T>(
 /// Shared with the window-destroyed hook in `lib.rs`, where the webview is
 /// already gone and no command can be invoked.
 pub(crate) fn reap_for_label(state: &PtyState, label: &str) -> usize {
+    let mut opening = state.opening.lock().unwrap();
+    opening.retain(|_, owner| owner != label);
     let drained = drain_owned_by(
         &mut state.sessions.write().unwrap(),
         |session| session.owner_label.as_str(),
         label,
     );
+    drop(opening);
     let count = drained.len();
     for (id, s) in drained {
         if let Err(e) = s.killer.lock().unwrap().kill() {
@@ -373,7 +382,20 @@ pub async fn pty_list_shells() -> Vec<shell_init::ShellInfo> {
 
 #[cfg(test)]
 mod tests {
-    use super::drain_owned_by;
+    use super::{drain_owned_by, reap_for_label, PtyState};
+
+    #[test]
+    fn reaping_cancels_only_in_flight_opens_from_the_old_window() {
+        let state = PtyState::default();
+        let old = state.begin_open("main");
+        let other = state.begin_open("main-2");
+        reap_for_label(&state, "main");
+        let fresh = state.begin_open("main");
+        let opening = state.opening.lock().unwrap();
+        assert!(!opening.contains_key(&old));
+        assert!(opening.contains_key(&other));
+        assert!(opening.contains_key(&fresh));
+    }
 
     /// Stand-in for a session: only the owner label matters to the filter.
     fn sessions(pairs: &[(u32, &'static str)]) -> std::collections::HashMap<u32, String> {

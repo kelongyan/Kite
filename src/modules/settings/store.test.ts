@@ -1,3 +1,4 @@
+import { emit, listen } from "@tauri-apps/api/event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const storeMock = vi.hoisted(() => ({
@@ -46,6 +47,8 @@ async function loadStoreWithEntries(entries: [string, unknown][]) {
 
 describe("loadPreferences", () => {
   beforeEach(() => {
+    vi.mocked(emit).mockClear();
+    vi.mocked(listen).mockClear();
     storeMock.entries.mockReset();
     storeMock.set.mockReset();
     storeMock.delete.mockReset();
@@ -56,6 +59,74 @@ describe("loadPreferences", () => {
     legacyStoreMock.delete.mockReset();
     legacyStoreMock.save.mockReset();
     legacyStoreMock.onChange.mockReset();
+  });
+
+  it("keeps changes received while the initial snapshot is in flight", async () => {
+    await loadStoreWithEntries([]);
+    const { usePreferencesStore } = await import("./preferences");
+    storeMock.entries.mockImplementation(async () => {
+      const handler = vi.mocked(listen).mock.calls[0]?.[1];
+      handler?.({
+        event: "kite://prefs-changed",
+        id: 1,
+        payload: { key: "zoomLevel", value: 1.5 },
+      });
+      return [
+        ["_version", 11],
+        ["zoomLevel", 1.25],
+        ["theme", "dark"],
+      ];
+    });
+
+    const { init } = usePreferencesStore.getState();
+    await Promise.all([init(), init()]);
+    expect(storeMock.entries).toHaveBeenCalledTimes(1);
+    expect(usePreferencesStore.getState()).toMatchObject({
+      hydrated: true,
+      theme: "dark",
+      zoomLevel: 1.5,
+    });
+  });
+
+  it("can retry hydration after the change subscription fails", async () => {
+    await loadStoreWithEntries([["_version", 11]]);
+    const { usePreferencesStore } = await import("./preferences");
+    const unsubscribe = vi.fn();
+    storeMock.onChange.mockResolvedValueOnce(unsubscribe);
+    vi.mocked(listen).mockRejectedValueOnce(new Error("listen failed"));
+    const { init } = usePreferencesStore.getState();
+    await expect(init()).rejects.toThrow("listen failed");
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    await init();
+    expect(usePreferencesStore.getState().hydrated).toBe(true);
+  });
+
+  it("preserves a zoom change made during migration", async () => {
+    const { loadPreferences, setZoomLevel } = await loadStoreWithEntries([
+      ["_version", 10],
+      ["zoomLevel", 1.25],
+    ]);
+    await Promise.all([loadPreferences(), setZoomLevel(1.75)]);
+    expect(
+      storeMock.set.mock.calls.filter(([key]) => key === "zoomLevel"),
+    ).toEqual([["zoomLevel", 1.75]]);
+  });
+
+  it("broadcasts rapid changes in write order even when the first save is slow", async () => {
+    const { setTheme } = await loadStoreWithEntries([["_version", 11]]);
+    let finishSave!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    storeMock.save.mockReturnValueOnce(pending);
+    const writes = [setTheme("system"), setTheme("light")];
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    finishSave();
+    await Promise.all(writes);
+    expect(vi.mocked(emit).mock.calls.map(([, payload]) => payload)).toEqual([
+      { key: "theme", value: "system" },
+      { key: "theme", value: "light" },
+    ]);
   });
 
   it("keeps shape and width fixed while honoring the cursor animation preference", async () => {

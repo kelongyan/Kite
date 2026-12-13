@@ -1,3 +1,4 @@
+import { leafIds, MAX_PANES_PER_TAB } from "@/modules/terminal/lib/panes";
 import { TERMINAL_DEFAULT_TITLE } from "./tabLabel";
 import { isTabColorTag, type Tab } from "./useTabs";
 
@@ -43,7 +44,6 @@ type ResolveLeaf = (
 ) => { cwd?: string; shell?: string };
 
 const SESSION_LAYOUT_MAX_TABS = 20;
-const SESSION_LAYOUT_MAX_LEAVES = 20;
 
 type RawLeaf = {
   kind?: unknown;
@@ -54,7 +54,9 @@ type RawLeaf = {
   children?: unknown;
 };
 
-function parsePane(raw: RawLeaf): SessionPane | null {
+function parsePane(raw: RawLeaf, depth = 0): SessionPane | null {
+  // Each split must have at least two children, so four leaves allow three splits deep.
+  if (depth >= MAX_PANES_PER_TAB) return null;
   if (raw.kind === "leaf") {
     return {
       kind: "leaf",
@@ -65,10 +67,11 @@ function parsePane(raw: RawLeaf): SessionPane | null {
   if (
     raw.kind === "split" &&
     (raw.dir === "row" || raw.dir === "col") &&
-    Array.isArray(raw.children)
+    Array.isArray(raw.children) &&
+    raw.children.length <= MAX_PANES_PER_TAB
   ) {
     const children = raw.children
-      .map((c) => (c && typeof c === "object" ? parsePane(c as RawLeaf) : null))
+      .map((c) => (c && typeof c === "object" ? parsePane(c, depth + 1) : null))
       .filter((p): p is SessionPane => p !== null);
     if (children.length < 2) return null;
     return { kind: "split", dir: raw.dir, children };
@@ -91,7 +94,8 @@ export function parseSessionLayout(raw: unknown): SessionLayout | null {
   const obj = raw as { version?: unknown; tabs?: unknown; activeTabIndex?: unknown };
   if (obj.version !== 1 || !Array.isArray(obj.tabs)) return null;
   const tabs: SessionTab[] = [];
-  for (const entry of obj.tabs.slice(0, SESSION_LAYOUT_MAX_TABS)) {
+  let activeTabIndex = 0;
+  for (const [index, entry] of obj.tabs.slice(0, SESSION_LAYOUT_MAX_TABS).entries()) {
     if (!entry || typeof entry !== "object") continue;
     const t = entry as RawLeaf & {
       customTitle?: unknown;
@@ -104,8 +108,9 @@ export function parseSessionLayout(raw: unknown): SessionLayout | null {
         ? parsePane(t.paneTree as RawLeaf)
         : null;
     if (!paneTree) continue;
-    if (countLeaves(paneTree) > SESSION_LAYOUT_MAX_LEAVES) continue;
     const leafCount = countLeaves(paneTree);
+    if (leafCount > MAX_PANES_PER_TAB) continue;
+    if (index === obj.activeTabIndex) activeTabIndex = tabs.length;
     const activeLeafIndex =
       typeof t.activeLeafIndex === "number" &&
       Number.isInteger(t.activeLeafIndex) &&
@@ -124,12 +129,6 @@ export function parseSessionLayout(raw: unknown): SessionLayout | null {
     });
   }
   if (tabs.length === 0) return null;
-  const activeTabIndex =
-    typeof obj.activeTabIndex === "number" &&
-    obj.activeTabIndex >= 0 &&
-    obj.activeTabIndex < tabs.length
-      ? obj.activeTabIndex
-      : 0;
   return { version: 1, tabs, activeTabIndex };
 }
 
@@ -142,23 +141,10 @@ export function serializeSessionLayout(
   let activeTabIndex = 0;
   for (const tab of tabs) {
     if (tab.kind !== "terminal") continue;
-    if (tab.id === activeId) activeTabIndex = out.length;
     if (out.length >= SESSION_LAYOUT_MAX_TABS) break;
-    const leaves = leafPaths(tab.paneTree);
-    let activeLeafIndex = 0;
+    if (tab.id === activeId) activeTabIndex = out.length;
+    const activeLeafIndex = Math.max(0, leafIds(tab.paneTree).indexOf(tab.activeLeafId));
     const paneTree = toSessionPane(tab.paneTree, tab, resolveLeaf);
-    // Pick the active leaf's index from the same traversal order.
-    let leafIdx = 0;
-    let found = false;
-    for (const path of leaves) {
-      if (path === tab.activeLeafId) {
-        activeLeafIndex = leafIdx;
-        found = true;
-        break;
-      }
-      leafIdx++;
-    }
-    if (!found) activeLeafIndex = 0;
     out.push({
       paneTree,
       activeLeafIndex,
@@ -170,11 +156,6 @@ export function serializeSessionLayout(
   }
   if (out.length === 0) return null;
   return { version: 1, tabs: out, activeTabIndex };
-}
-
-function leafPaths(node: Tab["paneTree"]): number[] {
-  if (node.kind === "leaf") return [node.id];
-  return node.children.flatMap(leafPaths);
 }
 
 function toSessionPane(
@@ -246,7 +227,7 @@ export function buildTabsFromLayout(
     const built = buildPane(st.paneTree, allocId);
     const activeLeaf =
       built.leaves[Math.min(st.activeLeafIndex, built.leaves.length - 1)];
-    const tabCwd = st.cwd ?? activeLeaf.cwd;
+    const tabCwd = activeLeaf.cwd ?? st.cwd;
     return {
       id: allocId(),
       kind: "terminal" as const,
@@ -254,8 +235,7 @@ export function buildTabsFromLayout(
       title: TERMINAL_DEFAULT_TITLE,
       ...(st.customTitle && { customTitle: st.customTitle }),
       ...(st.shell && { shell: st.shell }),
-      // The tab label derives from `cwd`; the saved one is the active leaf's
-      // cwd at snapshot time, and the leaf fallback covers older snapshots.
+      // Detached panes can report a newer directory than the cached tab label.
       ...(tabCwd && { cwd: tabCwd }),
       // Parsed layouts already whitelist color tags; the guard keeps older
       // hand-edited files from leaking an unknown tag into the UI.

@@ -10,12 +10,8 @@ let cached: string | undefined;
 function cwdFromUrlQuery(): string | undefined {
   if (typeof location === "undefined") return undefined;
   const raw = new URLSearchParams(location.search).get("cwd");
-  if (!raw) return undefined;
-  try {
-    return decodeURIComponent(raw).replace(/\\/g, "/");
-  } catch {
-    return raw.replace(/\\/g, "/");
-  }
+  // URLSearchParams has decoded the path once, including any literal '%'.
+  return raw ? raw.replace(/\\/g, "/") : undefined;
 }
 
 export async function initLaunchDir(): Promise<void> {

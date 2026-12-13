@@ -25,6 +25,7 @@ export class DormantRing {
   private tailLen = 0;
   private total = 0;
   private discarded?: PtyEventParser;
+  private droppedThroughNewline = false;
   private screen = "";
   private cursor = "";
 
@@ -57,6 +58,7 @@ export class DormantRing {
           },
         });
         const dropped = this.blocks[this.head];
+        this.droppedThroughNewline = dropped[dropped.length - 1] === LF;
         this.discarded.write(dropped);
         this.total -= dropped.length;
         this.blocks[this.head++] = EMPTY_BLOCK;
@@ -77,7 +79,8 @@ export class DormantRing {
     let skip = 0;
     if (discarded) {
       // The line fragment skipped after eviction can contain mode changes too.
-      skip = this.blocks[first].indexOf(LF) + 1;
+      if (!this.droppedThroughNewline)
+        skip = this.blocks[first].indexOf(LF) + 1;
       discarded.write(this.blocks[first].subarray(0, skip));
       for (; first <= last; first++) {
         const block = this.blocks[first];

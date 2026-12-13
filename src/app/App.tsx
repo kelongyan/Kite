@@ -2,7 +2,6 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getLaunchDir } from "@/lib/launchDir";
 import { useZoom } from "@/lib/useZoom";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CommandPalette, createCommandItems } from "@/modules/command-palette";
 import { useMessages } from "@/modules/i18n";
@@ -48,7 +47,6 @@ import { labelFor } from "@/modules/tabs/lib/tabLabel";
 import {
   buildTabsFromLayout,
   parseSessionLayout,
-  serializeSessionLayout,
 } from "@/modules/tabs/lib/sessionLayout";
 import { saveSessionLayout, loadSessionLayout } from "@/modules/settings/store";
 import { applyQuakePreference } from "@/modules/quake/quake";
@@ -84,6 +82,11 @@ function formatCommandDuration(ms: number): string {
 export default function App() {
   const messages = useMessages();
   const initialLaunchDir = getLaunchDir();
+  const primary = getCurrentWindow().label === "main";
+  const sessionRestore = usePreferencesStore((s) => s.sessionRestore);
+  const [restoreStatus, setRestoreStatus] = useState<
+    "pending" | "ready" | "failed"
+  >(primary && sessionRestore && !initialLaunchDir ? "pending" : "ready");
   const {
     tabs,
     activeId,
@@ -100,7 +103,6 @@ export default function App() {
     splitActivePane,
     closeActivePane,
     closePaneByLeaf,
-    resetWorkspace,
     toggleZoomPane,
     booted,
     allocId,
@@ -123,16 +125,9 @@ export default function App() {
   // split/unsplit re-mount components but the leaf is still live.
   const liveLeavesRef = useRef<Set<number>>(new Set());
 
-  const clearWorkspaceState = useCallback(() => {
-    for (const id of liveLeavesRef.current) disposeSession(id);
-    terminalRefs.current.clear();
-  }, []);
-
-  const { home, homeResolved, launchCwd, openLaunchDir } = useHomeLocation({
-    resetWorkspace,
-    clearWorkspaceState,
-  });
+  const { home, homeResolved } = useHomeLocation();
   const {
+    captureLayout,
     saveWorkspace,
     openWorkspace,
     closeTabWithSnapshot,
@@ -152,8 +147,8 @@ export default function App() {
     let disposed = false;
     let unlisten: (() => void) | null = null;
 
-    void listen<string>("kite:open-launch-dir", (event) => {
-      openLaunchDir(event.payload);
+    void getCurrentWindow().listen<string>("kite:open-launch-dir", (event) => {
+      if (!disposed && event.payload) newTab(event.payload.replace(/\\/g, "/"));
     }).then((dispose) => {
       if (disposed) {
         dispose();
@@ -166,13 +161,13 @@ export default function App() {
       disposed = true;
       unlisten?.();
     };
-  }, [openLaunchDir]);
+  }, [newTab]);
 
   useEffect(() => {
-    if (launchCwd !== null || homeResolved) {
+    if (restoreStatus !== "pending" && (initialLaunchDir || homeResolved)) {
       markBooted();
     }
-  }, [launchCwd, homeResolved, markBooted]);
+  }, [restoreStatus, initialLaunchDir, homeResolved, markBooted]);
 
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const recentCommands = useTerminalTaskStore((s) =>
@@ -200,7 +195,7 @@ export default function App() {
   const { workspaceRoot, inheritedCwdForNewTab } = useWorkspaceCwd(
     activeTab,
     tabs,
-    launchCwd ?? home,
+    home,
   );
 
   useWindowTitle(activeTab, workspaceRoot, home, homeResolved);
@@ -260,6 +255,10 @@ export default function App() {
   useEffect(() => {
     const live = new Set(tabs.map((t) => t.id));
     mruRef.current = mruRef.current.filter((id) => live.has(id));
+    const activity = useTabActivityStore.getState();
+    for (const id of activity.activeTabs) {
+      if (!live.has(id)) activity.clear(id);
+    }
   }, [tabs]);
 
   const getSwitcherOrder = useCallback(() => {
@@ -324,6 +323,7 @@ export default function App() {
       markActive,
       setLeafWorking,
       setLeafFinished,
+      setLeafBell,
       clearLeafState,
       setLeafProgress,
     } = useTabActivityStore.getState();
@@ -355,6 +355,9 @@ export default function App() {
       if (activity.kind === "output") {
         if (tab.id !== activeIdRef.current) markActive(tab.id);
         return;
+      }
+      if (activity.kind === "bell" && tab.id !== activeIdRef.current) {
+        setLeafBell(leafId);
       }
       const context = {
         windowFocused: document.hasFocus(),
@@ -437,39 +440,58 @@ export default function App() {
 
   // Session restore runs once, before the first tab warms: an explicit launch
   // directory means the user asked to open a folder, so skip the layout.
-  const restoredRef = useRef(false);
   useEffect(() => {
-    if (restoredRef.current) return;
-    const prefs = usePreferencesStore.getState();
-    if (!prefs.hydrated) return;
-    restoredRef.current = true;
-    if (!prefs.sessionRestore || initialLaunchDir) return;
+    if (!sessionRestore && restoreStatus !== "ready") {
+      setRestoreStatus("ready");
+      return;
+    }
+    if (restoreStatus !== "pending") return;
+    let cancelled = false;
+    const initialTabs = tabsRef.current;
     void loadSessionLayout()
       .then((raw) => {
+        if (cancelled) return;
         const layout = parseSessionLayout(raw);
-        if (!layout) return;
-        const built = buildTabsFromLayout(layout, allocId);
-        replaceTabs(built.tabs, built.activeId);
+        // A user action or a second launch can arrive before the store replies.
+        if (layout && tabsRef.current === initialTabs) {
+          const built = buildTabsFromLayout(layout, allocId);
+          replaceTabs(built.tabs, built.activeId);
+        }
+        setRestoreStatus(raw != null && !layout ? "failed" : "ready");
       })
-      .catch((e) => console.warn("[kite] session restore failed:", e));
-  }, [allocId, replaceTabs, initialLaunchDir]);
+      .catch((e) => {
+        console.warn("[kite] session restore failed:", e);
+        if (!cancelled) setRestoreStatus("failed");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [allocId, replaceTabs, restoreStatus, sessionRestore]);
 
   // Persist the layout (structure, cwd, shell — not buffer contents) behind a
   // short debounce; OSC 7 cwd updates already bail out of setTabs when idle.
-  // tabs/activeId are deliberate re-save signals; refs inside read the latest.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional re-save triggers
   useEffect(() => {
-    if (!booted) return;
-    if (!usePreferencesStore.getState().sessionRestore) return;
+    // Preserve an unreadable snapshot instead of saving the fallback shell over it.
+    if (!primary || !booted || !sessionRestore || restoreStatus !== "ready")
+      return;
     const timer = setTimeout(() => {
-      const layout = serializeSessionLayout(
-        tabsRef.current,
-        activeIdRef.current,
-      );
-      if (layout) void saveSessionLayout(layout);
+      const layout = captureLayout(tabs, activeId);
+      if (layout) {
+        void saveSessionLayout(layout).catch((e) =>
+          console.warn("[kite] session save failed:", e),
+        );
+      }
     }, 800);
     return () => clearTimeout(timer);
-  }, [tabs, activeId, booted]);
+  }, [
+    tabs,
+    activeId,
+    booted,
+    primary,
+    sessionRestore,
+    restoreStatus,
+    captureLayout,
+  ]);
 
   const splitActivePaneInActiveTab = useCallback(
     (dir: "row" | "col") => {

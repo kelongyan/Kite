@@ -67,9 +67,11 @@ function global:__kite_install_readline {
 }
 
 function global:prompt {
+    # Capture $? before the hook runs. Cmdlets leave the last native code intact.
+    $succeeded = $?
+    $nativeCode = $LASTEXITCODE
     __kite_install_readline
-    $lec = $LASTEXITCODE
-    if ($null -eq $lec) { $lec = if ($?) { 0 } else { 1 } }
+    $lec = if ($succeeded) { 0 } elseif ($nativeCode) { $nativeCode } else { 1 }
     $esc = [char]27
 
     $oscD = "$esc]133;D;$lec$esc\"
@@ -92,6 +94,6 @@ function global:prompt {
         "PS $((Get-Location).Path)> "
     }
 
-    $global:LASTEXITCODE = $lec
+    $global:LASTEXITCODE = $nativeCode
     "$oscD$oscA$osc7${original}${oscB}"
 }

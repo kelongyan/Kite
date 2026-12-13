@@ -89,6 +89,22 @@ fn secondary_matches_current_executable(args: &[String], cwd: &str) -> bool {
     }
 }
 
+fn is_terminal_window(label: &str) -> bool {
+    label == "main" || label.starts_with("main-")
+}
+
+#[cfg(any(
+    test,
+    all(
+        not(debug_assertions),
+        not(any(target_os = "android", target_os = "ios"))
+    )
+))]
+fn launch_window_label<'a>(labels: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    // Prefer "main" and choose a single surviving terminal if it was closed.
+    labels.filter(|label| is_terminal_window(label)).min()
+}
+
 fn log_launch_context(app: &tauri::AppHandle) {
     let exe = std::env::current_exe()
         .map(|path| path.display().to_string())
@@ -424,10 +440,13 @@ pub fn run() {
             args.iter().skip(1).map(|arg| PathBuf::from(arg.as_str())),
             Some(Path::new(&cwd)),
         );
-        if let Some(ref dir) = launch_dir {
-            let _ = app.emit("kite:open-launch-dir", dir);
-        }
-        if let Some(window) = app.get_webview_window("main") {
+        let windows = app.webview_windows();
+        if let Some(label) = launch_window_label(windows.keys().map(String::as_str)) {
+            let window = &windows[label];
+            if let Some(dir) = launch_dir {
+                let _ = app.emit_to(label, "kite:open-launch-dir", dir);
+            }
+            let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();
         }
@@ -467,13 +486,10 @@ pub fn run() {
         )
         .plugin(tauri_plugin_opener::init())
         .on_window_event(|window, event| {
-            // A destroyed secondary window takes its PTYs with it; the JS that
-            // would close them is gone with the page.
-            if matches!(event, tauri::WindowEvent::Destroyed) {
+            // Closing the primary window can leave other terminal windows alive.
+            if matches!(event, tauri::WindowEvent::Destroyed) && is_terminal_window(window.label())
+            {
                 let label = window.label().to_string();
-                if label == "main" || label == "settings" {
-                    return;
-                }
                 let app = window.app_handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let state = app.state::<pty::PtyState>();
@@ -525,8 +541,9 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        centered_position, parse_launch_dir_from_paths, resolve_secondary_executable,
-        restore_window_state_enabled, secondary_matches_current_executable, settings_inner_size,
+        centered_position, is_terminal_window, launch_window_label, parse_launch_dir_from_paths,
+        resolve_secondary_executable, restore_window_state_enabled,
+        secondary_matches_current_executable, settings_inner_size,
     };
     use std::fs;
     use std::path::PathBuf;
@@ -544,6 +561,20 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("create temp launch dir");
         fs::canonicalize(dir).expect("canonicalize temp launch dir")
+    }
+
+    #[test]
+    fn launches_target_one_live_terminal_and_all_terminal_windows_are_reaped() {
+        let labels = ["settings", "main-2", "main"];
+        assert_eq!(launch_window_label(labels.into_iter()), Some("main"));
+        assert_eq!(
+            launch_window_label(labels[..2].iter().copied()),
+            Some("main-2")
+        );
+        assert_eq!(launch_window_label(["settings"].into_iter()), None);
+        assert!(is_terminal_window("main"));
+        assert!(is_terminal_window("main-2"));
+        assert!(!is_terminal_window("settings"));
     }
 
     #[test]
