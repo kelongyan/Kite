@@ -103,7 +103,10 @@ Webview 不直接访问 shell、进程或文件系统。所有 OS 能力通过 `
 - `get_launch_dir`：首次读取并消费 CLI 启动目录。
 - `open_new_window`：在指定工作目录创建新的主窗口。
 - `open_settings_window`：创建或聚焦独立设置窗口。
-- `check_for_update`：检查 Gitee 与 GitHub Releases。
+- `check_for_update`：检查 Gitee 与 GitHub Releases，返回版本、更新说明、安装包、SHA256 和发布页。
+- `download_update_file`：通过 Rust 网络栈流式下载安装包，支持进度与取消。
+- `cancel_update_download`：取消当前更新下载。
+- `launch_installer_and_exit`：校验安装包位于更新临时目录后启动 NSIS，并退出 Kite。
 
 新增 command 必须同时完成：
 
@@ -217,7 +220,7 @@ UI 只使用语义 token 和现有动画 utility，不在组件里堆裸毫秒�
 - 窗口位置恢复由 `tauri-plugin-window-state` 完成，并由 `restoreWindowState` 设置门控。Rust 在 builder 启动前直接读取 `kite-settings.json`，因为插件在 window-ready 时早于 `setup` 恢复几何。
 - 本地 Windows 打包只生成 NSIS exe，`webviewInstallMode = "skip"` 是有意配置。
 - GitHub Release 只构建 Windows NSIS x64 安装包。不得重新加入 macOS/Linux 官方资产、AppImage 修复、Apple 签名或 Nix 二进制包装。
-- 更新安装器未启用，`createUpdaterArtifacts = false`。应用内“检查更新”只比较版本并打开发布页，不下载或执行安装包。
+- 更新安装器未启用，`createUpdaterArtifacts = false`。应用内更新由 Kite 自己的 Rust 下载器完成：优先 Gitee，GitHub 兜底，安装包必须带 SHA256 才开放应用内安装。
 
 ## 11. 发布渠道
 
@@ -226,7 +229,7 @@ UI 只使用语义 token 和现有动画 utility，不在组件里堆裸毫秒�
 - GitHub Actions 在所有平台构建完成后统一补 SHA256、写入精简发布说明并把 draft 发布。
 - Release 说明来自 annotated tag 中由最近 commit 归纳的摘要，不直接堆砌原始 commit。
 - GitHub Release 完成后，由维护者在 Windows 本地运行 `scripts/sync-to-gitee.ps1` 同步代码、tag 和安装包到 Gitee。本地凭据保存在 gitignored 的 `.gitee-token`。
-- 应用内更新检查同时查询 Gitee 与 GitHub，按语义版本选择较新结果，并打开对应发布页。
+- 应用内更新检查同时查询 Gitee 与 GitHub，按语义版本选择较新结果。同版本下优先完整资产，再由 Gitee 优先于 GitHub；下载与安装不跳转浏览器。
 
 完整流程见 `RULE.md`。
 
@@ -249,6 +252,7 @@ UI 只使用语义 token 和现有动画 utility，不在组件里堆裸毫秒�
 - IPC command surface。
 - tab/pane tree 变换、cwd 继承、OSC 和 prompt 解析。
 - 更新版本比较与发布源选择。
+- 更新安装包解析、下载取消、SHA256 校验与安装路径约束。
 
 UI 外观本身不强制新增单元测试，但 Windows 交互、状态和终端回归需要 Playwright 或实机覆盖。
 

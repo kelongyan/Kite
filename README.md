@@ -60,7 +60,7 @@ GitHub 是源仓库，Gitee 是国内镜像。两个渠道使用相同 tag、安
 
 官方安装包为 Windows x64 NSIS。首次启动时如果看到 SmartScreen 提示，这是因为安装包未进行商业代码签名。可以点击“更多信息”，再选择“仍要运行”。
 
-macOS 和 Linux 用户请拉取源码自行编译。应用内“检查更新”会在 Gitee 与 GitHub 之间自动回退，并打开可用的发布页。
+macOS 和 Linux 用户请拉取源码自行编译。应用内“检查更新”优先从 Gitee 下载安装包，校验 SHA256 后启动安装程序，安装时 Kite 会退出；Gitee 不可用时回退 GitHub。
 
 ## 从源码运行
 

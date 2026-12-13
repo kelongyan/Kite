@@ -1,13 +1,25 @@
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { useMessages } from "@/modules/i18n";
-import { GithubIcon } from "@hugeicons/core-free-icons";
+import {
+  AlertCircleIcon,
+  CheckmarkCircle02Icon,
+  CloudDownloadIcon,
+  GithubIcon,
+  SecurityCheckIcon,
+} from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { getName, getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { arch, platform } from "@tauri-apps/plugin-os";
-import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
+import { UpdateDialog } from "../components/UpdateDialog";
+import {
+  checkForUpdate,
+  normalizeError,
+  type UpdateCheckResult,
+} from "../lib/update";
 
 const REPO_URL = "https://github.com/kelongyan/Kite";
 
@@ -15,8 +27,8 @@ type UpdateState =
   | { phase: "idle" }
   | { phase: "checking" }
   | { phase: "upToDate" }
-  | { phase: "available"; latest: string; releasesPage: string }
-  | { phase: "failed" };
+  | { phase: "available"; info: UpdateCheckResult }
+  | { phase: "failed"; message: string };
 
 const PLATFORM_LABEL: Record<string, string> = {
   macos: "macOS",
@@ -30,10 +42,12 @@ const PLATFORM_LABEL: Record<string, string> = {
 export function AboutSection() {
   const messages = useMessages();
   const aboutMessages = messages.settings.about;
+  const updateMessages = aboutMessages.update;
   const [version, setVersion] = useState("");
   const [name, setName] = useState("Kite");
   const [build, setBuild] = useState("");
   const [update, setUpdate] = useState<UpdateState>({ phase: "idle" });
+  const [dialogOpen, setDialogOpen] = useState(false);
 
   useEffect(() => {
     void getVersion().then(setVersion);
@@ -48,26 +62,25 @@ export function AboutSection() {
     }
   }, []);
 
-  const checkForUpdate = async () => {
+  async function handleCheckForUpdate() {
+    if (update.phase === "checking") return;
     setUpdate({ phase: "checking" });
     try {
-      const result = await invoke<{
-        latest: string | null;
-        releases_page: string;
-      }>("check_for_update");
-      setUpdate(
-        result.latest
-          ? {
-              phase: "available",
-              latest: result.latest,
-              releasesPage: result.releases_page,
-            }
-          : { phase: "upToDate" },
-      );
-    } catch {
-      setUpdate({ phase: "failed" });
+      const result = await checkForUpdate();
+      if (result.latest) {
+        setUpdate({ phase: "available", info: result });
+        setDialogOpen(true);
+      } else {
+        setUpdate({ phase: "upToDate" });
+      }
+    } catch (error) {
+      setUpdate({ phase: "failed", message: normalizeError(error) });
     }
-  };
+  }
+
+  const updateInfo = update.phase === "available" ? update.info : null;
+  const checking = update.phase === "checking";
+  const available = update.phase === "available";
 
   return (
     <div className="flex flex-col gap-5">
@@ -87,12 +100,12 @@ export function AboutSection() {
 
       <dl className="grid grid-cols-[110px_1fr] gap-y-2.5 text-[12px]">
         <dt className="text-muted-foreground">{aboutMessages.build}</dt>
-        <dd className="font-mono text-[11.5px] select-text">
-          {build || "—"}
-        </dd>
+        <dd className="font-mono text-[11.5px] select-text">{build || "—"}</dd>
 
         <dt className="text-muted-foreground">{aboutMessages.bundleId}</dt>
-        <dd className="font-mono text-[11.5px] select-text">app.kelongyan.kite</dd>
+        <dd className="font-mono text-[11.5px] select-text">
+          app.kelongyan.kite
+        </dd>
 
         <dt className="text-muted-foreground">{aboutMessages.license}</dt>
         <dd>Apache 2.0</dd>
@@ -109,6 +122,135 @@ export function AboutSection() {
           </button>
         </dd>
       </dl>
+
+      <section className="flex flex-col gap-2">
+        <h2 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+          {updateMessages.title}
+        </h2>
+        <div
+          className={cn(
+            "rounded-xl border p-4 transition-colors duration-[var(--dur-fast)] ease-[var(--ease-soft)]",
+            available
+              ? "border-primary/30 bg-primary/[0.03]"
+              : "border-border/60 bg-card/60",
+          )}
+        >
+          <div className="flex items-start gap-3">
+            <div
+              className={cn(
+                "flex size-9 shrink-0 items-center justify-center rounded-lg",
+                available
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-secondary text-secondary-foreground",
+              )}
+            >
+              <HugeiconsIcon
+                icon={CloudDownloadIcon}
+                size={17}
+                strokeWidth={1.75}
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[13px] font-semibold">
+                  {available
+                    ? updateMessages.available(update.info.latest ?? "")
+                    : updateMessages.cardTitle}
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-secondary-foreground">
+                  <span className="size-1.5 rounded-full bg-[var(--ok)]" />
+                  {updateInfo
+                    ? updateInfo.source === "gitee"
+                      ? updateMessages.dialog.gitee
+                      : updateMessages.dialog.github
+                    : updateMessages.giteePriority}
+                </span>
+              </div>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+                {updateMessages.description}
+              </p>
+            </div>
+            <Button
+              variant={available ? "default" : "outline"}
+              size="sm"
+              disabled={checking}
+              onClick={() => {
+                if (available) {
+                  setDialogOpen(true);
+                } else {
+                  void handleCheckForUpdate();
+                }
+              }}
+            >
+              {checking
+                ? updateMessages.checking
+                : available
+                  ? updateMessages.view
+                  : update.phase === "failed"
+                    ? updateMessages.retry
+                    : updateMessages.check}
+            </Button>
+          </div>
+
+          <div
+            aria-live="polite"
+            className={cn(
+              "mt-3 flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px]",
+              update.phase === "failed"
+                ? "text-destructive"
+                : "text-muted-foreground",
+            )}
+          >
+            {update.phase === "idle" && (
+              <>
+                <HugeiconsIcon
+                  icon={SecurityCheckIcon}
+                  size={13}
+                  strokeWidth={1.75}
+                />
+                {updateMessages.idleStatus}
+              </>
+            )}
+            {update.phase === "upToDate" && (
+              <>
+                <HugeiconsIcon
+                  icon={CheckmarkCircle02Icon}
+                  size={13}
+                  strokeWidth={1.75}
+                  className="text-[var(--ok)]"
+                />
+                {updateMessages.upToDate}
+              </>
+            )}
+            {update.phase === "checking" && updateMessages.checking}
+            {update.phase === "failed" && (
+              <>
+                <HugeiconsIcon
+                  icon={AlertCircleIcon}
+                  size={13}
+                  strokeWidth={1.75}
+                />
+                {updateMessages.failed}
+                <details className="ml-0.5 min-w-0">
+                  <summary className="cursor-pointer select-none underline-offset-2 hover:underline">
+                    {updateMessages.errorDetails}
+                  </summary>
+                  <p className="mt-1 break-words font-mono text-[10.5px]">
+                    {update.message}
+                  </p>
+                </details>
+              </>
+            )}
+            {update.phase === "available" && (
+              <span className="font-mono text-[10.5px]">
+                {update.info.sha256
+                  ? `SHA256 · ${update.info.sha256.slice(0, 8)}`
+                  : updateMessages.dialog.noInstallerDetail}
+              </span>
+            )}
+          </div>
+        </div>
+      </section>
 
       <div className="flex gap-2">
         <Button
@@ -127,52 +269,15 @@ export function AboutSection() {
         >
           {aboutMessages.actions.reportIssue}
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={update.phase === "checking"}
-          onClick={() => void checkForUpdate()}
-        >
-          {update.phase === "checking"
-            ? aboutMessages.update.checking
-            : aboutMessages.update.check}
-        </Button>
-        <div
-          className="kite-reveal flex items-center gap-2"
-          data-state={
-            update.phase === "upToDate" ||
-            update.phase === "available" ||
-            update.phase === "failed"
-              ? "open"
-              : "closed"
-          }
-        >
-          <div>
-            {update.phase === "upToDate" ? (
-              <span className="text-[12px] text-muted-foreground">
-                {aboutMessages.update.upToDate}
-              </span>
-            ) : update.phase === "available" ? (
-              <span className="flex items-center gap-2 text-[12px]">
-                <span className="text-foreground">
-                  {aboutMessages.update.available(update.latest)}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void openUrl(update.releasesPage)}
-                >
-                  {aboutMessages.update.goToDownload}
-                </Button>
-              </span>
-            ) : update.phase === "failed" ? (
-              <span className="text-[12px] text-destructive">
-                {aboutMessages.update.failed}
-              </span>
-            ) : null}
-          </div>
-        </div>
       </div>
+
+      <UpdateDialog
+        key={updateInfo?.latest ?? "no-update"}
+        open={dialogOpen}
+        info={updateInfo}
+        currentVersion={version}
+        onClose={() => setDialogOpen(false)}
+      />
     </div>
   );
 }

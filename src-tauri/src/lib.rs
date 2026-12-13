@@ -1,6 +1,6 @@
 pub mod modules;
 
-use modules::{launch, pty};
+use modules::{launch, pty, update};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -518,6 +518,7 @@ pub fn run() {
             Ok(())
         })
         .manage(pty::PtyState::default())
+        .manage(update::UpdateDownloadState::default())
         .manage(LaunchDir(Mutex::new(cli_dir)))
         .invoke_handler(tauri::generate_handler![
             pty::pty_open,
@@ -529,6 +530,9 @@ pub fn run() {
             pty::pty_list_shells,
             modules::fonts::list_fonts,
             modules::update::check_for_update,
+            update::download_update_file,
+            update::cancel_update_download,
+            update::launch_installer_and_exit,
             pty::pty_reap_for_label,
             get_launch_dir,
             open_new_window,
