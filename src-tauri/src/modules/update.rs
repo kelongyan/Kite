@@ -1,26 +1,36 @@
-//! Update check: query the GitHub Releases API for the latest tag and compare
-//! against the running version. Runs on the backend because the webview CSP
-//! deliberately blocks outbound network (connect-src is localhost only).
+//! Update check: query Gitee and GitHub Releases, then compare the newest
+//! release tag against the running version. Runs in Rust because the webview
+//! CSP deliberately blocks outbound network access.
 
 use serde::Serialize;
+use serde_json::Value;
 
-const RELEASES_API: &str = "https://api.github.com/repos/kelongyan/Kite/releases/latest";
-const RELEASES_PAGE: &str = "https://github.com/kelongyan/Kite/releases/latest";
+const GITEE_RELEASES_API: &str =
+    "https://gitee.com/api/v5/repos/yankelong/Kite/releases?per_page=20";
+const GITEE_RELEASES_PAGE: &str = "https://gitee.com/yankelong/Kite/releases/latest";
+const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/kelongyan/Kite/releases/latest";
+const GITHUB_RELEASES_PAGE: &str = "https://github.com/kelongyan/Kite/releases/latest";
 const TIMEOUT_SECS: u64 = 10;
 
 #[derive(Serialize)]
 pub struct UpdateCheck {
-    /// Latest release tag (e.g. "v2.1.0"), null when up to date.
+    /// Latest release tag (for example "v2.1.0"), null when up to date.
     pub latest: Option<String>,
     pub releases_page: &'static str,
 }
 
+#[derive(Debug)]
+struct ReleaseHit {
+    tag: String,
+    page: &'static str,
+}
+
 /// Compare dot-separated numeric versions. A pre-release suffix ("0-beta.1")
-/// sorts below the same bare number (semver rule 9). Returns true when
-/// `remote` is strictly newer.
+/// sorts below the same bare number. Returns true when `remote` is newer.
 fn is_newer_version(remote: &str, local: &str) -> bool {
-    fn parse(v: &str) -> Vec<(u64, Option<String>)> {
-        v.trim()
+    fn parse(value: &str) -> Vec<(u64, Option<String>)> {
+        value
+            .trim()
             .trim_start_matches(['v', 'V'])
             .split('.')
             .map(|part| {
@@ -32,15 +42,15 @@ fn is_newer_version(remote: &str, local: &str) -> bool {
             })
             .collect()
     }
-    let (a, b) = (parse(remote), parse(local));
-    for i in 0..a.len().max(b.len()) {
-        let (na, sa) = a.get(i).cloned().unwrap_or((0, None));
-        let (nb, sb) = b.get(i).cloned().unwrap_or((0, None));
-        if na != nb {
-            return na > nb;
+
+    let (remote_parts, local_parts) = (parse(remote), parse(local));
+    for index in 0..remote_parts.len().max(local_parts.len()) {
+        let (remote_number, remote_suffix) = remote_parts.get(index).cloned().unwrap_or((0, None));
+        let (local_number, local_suffix) = local_parts.get(index).cloned().unwrap_or((0, None));
+        if remote_number != local_number {
+            return remote_number > local_number;
         }
-        match (&sa, &sb) {
-            // 2.0.0 > 2.0.0-beta; equal pre-releases keep scanning.
+        match (&remote_suffix, &local_suffix) {
             (None, Some(_)) => return true,
             (Some(_), None) => return false,
             _ => {}
@@ -49,64 +59,128 @@ fn is_newer_version(remote: &str, local: &str) -> bool {
     false
 }
 
+fn choose_newest(hits: Vec<ReleaseHit>) -> Option<ReleaseHit> {
+    hits.into_iter().reduce(|best, candidate| {
+        if is_newer_version(&candidate.tag, &best.tag) {
+            candidate
+        } else {
+            best
+        }
+    })
+}
+
+fn request_json(
+    agent: &ureq::Agent,
+    url: &str,
+    accept: &str,
+    source_name: &str,
+) -> Result<Value, String> {
+    let mut response = agent
+        .get(url)
+        .header("Accept", accept)
+        .header("User-Agent", "Kite-Terminal-Update-Check")
+        .call()
+        .map_err(|error| {
+            if matches!(
+                error,
+                ureq::Error::StatusCode(404) | ureq::Error::StatusCode(403)
+            ) {
+                format!("{source_name} unavailable (rate limited or no releases)")
+            } else {
+                format!("{source_name} network error: {error}")
+            }
+        })?;
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|error| format!("{source_name} read error: {error}"))?;
+    serde_json::from_str(&body).map_err(|error| format!("{source_name} JSON error: {error}"))
+}
+
+fn fetch_gitee_releases(agent: &ureq::Agent) -> Result<Vec<ReleaseHit>, String> {
+    let value = request_json(agent, GITEE_RELEASES_API, "application/json", "Gitee")?;
+    let releases = value
+        .as_array()
+        .ok_or_else(|| "Gitee release response was not a list".to_string())?;
+    Ok(releases
+        .iter()
+        .filter(|release| release.get("prerelease").and_then(Value::as_bool) != Some(true))
+        .filter_map(|release| release.get("tag_name").and_then(Value::as_str))
+        .filter(|tag| tag.starts_with('v') || tag.starts_with('V'))
+        .map(|tag| ReleaseHit {
+            tag: tag.to_string(),
+            page: GITEE_RELEASES_PAGE,
+        })
+        .collect())
+}
+
+fn fetch_github_release(agent: &ureq::Agent) -> Result<Vec<ReleaseHit>, String> {
+    let value = request_json(
+        agent,
+        GITHUB_RELEASES_API,
+        "application/vnd.github+json",
+        "GitHub",
+    )?;
+    let tag = value
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "GitHub release response without tag_name".to_string())?;
+    if !tag.starts_with('v') && !tag.starts_with('V') {
+        return Ok(Vec::new());
+    }
+    Ok(vec![ReleaseHit {
+        tag: tag.to_string(),
+        page: GITHUB_RELEASES_PAGE,
+    }])
+}
+
 #[tauri::command]
 pub async fn check_for_update() -> Result<UpdateCheck, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        // Honor HTTP(S)_PROXY/ALL_PROXY when set: ureq ignores proxy env
-        // vars unless told explicitly, and direct github.com access is
-        // blocked on some networks.
+        // Honor HTTP(S)_PROXY/ALL_PROXY when set. Direct access to either
+        // release host can be blocked depending on the user's network.
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(std::time::Duration::from_secs(TIMEOUT_SECS)))
             .proxy(ureq::Proxy::try_from_env())
             .build()
             .into();
-        let mut response = agent
-            .get(RELEASES_API)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "Kite-Terminal-Update-Check")
-            .call()
-            .map_err(|e| {
-                if matches!(
-                    e,
-                    ureq::Error::StatusCode(404) | ureq::Error::StatusCode(403)
-                ) {
-                    "GitHub API unavailable (rate limited or no releases yet)".to_string()
-                } else {
-                    format!("network error: {e}")
-                }
-            })?;
-        let body = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|e| format!("read error: {e}"))?;
-        let tag = serde_json::from_str::<serde_json::Value>(&body)
-            .map_err(|e| format!("unexpected GitHub API response: {e}"))
-            .and_then(|v| {
-                v.get("tag_name")
-                    .and_then(|t| t.as_str())
-                    .map(String::from)
-                    .ok_or_else(|| {
-                        let snippet: String = body.chars().take(120).collect();
-                        format!("GitHub API response without tag_name: {snippet}")
-                    })
-            })?;
+
+        let mut hits = Vec::new();
+        let mut errors = Vec::new();
+        match fetch_gitee_releases(&agent) {
+            Ok(mut releases) => hits.append(&mut releases),
+            Err(error) => errors.push(error),
+        }
+        match fetch_github_release(&agent) {
+            Ok(mut releases) => hits.append(&mut releases),
+            Err(error) => errors.push(error),
+        }
+
+        let Some(best) = choose_newest(hits) else {
+            return Err(if errors.is_empty() {
+                "No release sources returned a version tag".to_string()
+            } else {
+                errors.join("; ")
+            });
+        };
+
         let local = env!("CARGO_PKG_VERSION");
         Ok(UpdateCheck {
-            latest: if is_newer_version(&tag, local) {
-                Some(tag)
+            latest: if is_newer_version(&best.tag, local) {
+                Some(best.tag)
             } else {
                 None
             },
-            releases_page: RELEASES_PAGE,
+            releases_page: best.page,
         })
     })
     .await
-    .map_err(|e| format!("join error: {e}"))?
+    .map_err(|error| format!("join error: {error}"))?
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer_version;
+    use super::{choose_newest, is_newer_version, ReleaseHit};
 
     #[test]
     fn compares_semver_segments() {
@@ -116,8 +190,41 @@ mod tests {
         assert!(!is_newer_version("2.0.0", "2.0.0"));
         assert!(!is_newer_version("1.9.9", "2.0.0"));
         assert!(is_newer_version("3.0", "2.9.9"));
-        // Suffix ordering: pre-releases sort below the bare version.
         assert!(is_newer_version("2.0.0", "2.0.0-beta.1"));
         assert!(!is_newer_version("2.0.0-beta.1", "2.0.0"));
+    }
+
+    #[test]
+    fn chooses_newest_release_and_keeps_gitee_on_tie() {
+        let best = choose_newest(vec![
+            ReleaseHit {
+                tag: "v2.0.0".to_string(),
+                page: "gitee",
+            },
+            ReleaseHit {
+                tag: "v2.1.0".to_string(),
+                page: "github",
+            },
+            ReleaseHit {
+                tag: "v2.0.0".to_string(),
+                page: "gitee-tie",
+            },
+        ])
+        .unwrap();
+        assert_eq!(best.tag, "v2.1.0");
+        assert_eq!(best.page, "github");
+
+        let tie = choose_newest(vec![
+            ReleaseHit {
+                tag: "v2.1.0".to_string(),
+                page: "gitee",
+            },
+            ReleaseHit {
+                tag: "v2.1.0".to_string(),
+                page: "github",
+            },
+        ])
+        .unwrap();
+        assert_eq!(tie.page, "gitee");
     }
 }

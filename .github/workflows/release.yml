@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.8.2)"
+        description: "Release tag (e.g. v2.0.0)"
         required: true
 
 # Required to create/update GitHub Releases and upload assets.
@@ -19,8 +19,89 @@ permissions:
 env:
   RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      notes: ${{ steps.release-notes.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Validate tag and collect release notes
+        id: release-notes
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag must look like vX.Y.Z: $RELEASE_TAG"
+            exit 1
+          fi
+
+          git fetch --force --tags origin
+          tag_type="$(git cat-file -t "refs/tags/$RELEASE_TAG")"
+          if [[ "$tag_type" != "tag" ]]; then
+            echo "::error::$RELEASE_TAG must be an annotated tag with release notes."
+            exit 1
+          fi
+
+          version="$(node -p "require('./package.json').version")"
+          if [[ "$RELEASE_TAG" != "v$version" ]]; then
+            echo "::error::Tag $RELEASE_TAG does not match package version $version."
+            exit 1
+          fi
+
+          notes="$(git for-each-ref "refs/tags/$RELEASE_TAG" --format='%(contents)')"
+          if [[ -z "${notes//[[:space:]]/}" ]]; then
+            echo "::error::Annotated tag $RELEASE_TAG has no release notes."
+            exit 1
+          fi
+
+          printf '%s\n' "$notes" > release-notes.md
+          {
+            echo 'notes<<KITE_RELEASE_NOTES'
+            cat release-notes.md
+            echo 'KITE_RELEASE_NOTES'
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+      - name: Create or update draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Kite $RELEASE_TAG" \
+              --notes-file release-notes.md \
+              --draft
+          else
+            gh release create "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Kite $RELEASE_TAG" \
+              --notes-file release-notes.md \
+              --draft \
+              --verify-tag
+          fi
+
   publish-tauri:
+    needs: prepare
     permissions:
       contents: write
     strategy:
@@ -28,16 +109,16 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: --target aarch64-apple-darwin
+            args: --target aarch64-apple-darwin --bundles app,dmg
             rust-target: aarch64-apple-darwin
           - platform: macos-15-intel
-            args: --target x86_64-apple-darwin
+            args: --target x86_64-apple-darwin --bundles app,dmg
             rust-target: x86_64-apple-darwin
           - platform: ubuntu-22.04
-            args: ""
+            args: --bundles deb,rpm,appimage
             rust-target: ""
           - platform: windows-latest
-            args: ""
+            args: --bundles nsis
             rust-target: ""
 
     runs-on: ${{ matrix.platform }}
@@ -74,19 +155,6 @@ jobs:
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Resolve release draft state
-        id: release-state
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' > draft-state.txt 2>/dev/null; then
-            RELEASE_DRAFT="$(cat draft-state.txt)"
-          else
-            RELEASE_DRAFT="true"
-          fi
-          echo "draft=$RELEASE_DRAFT" >> "$GITHUB_OUTPUT"
 
       - name: Check Apple signing certificate
         if: startsWith(matrix.platform, 'macos')
@@ -133,8 +201,8 @@ jobs:
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseName: "Kite ${{ env.RELEASE_TAG }}"
-          releaseBody: "See the assets to download and install."
-          releaseDraft: ${{ steps.release-state.outputs.draft }}
+          releaseBody: ${{ needs.prepare.outputs.notes }}
+          releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
 
@@ -154,8 +222,8 @@ jobs:
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseName: "Kite ${{ env.RELEASE_TAG }}"
-          releaseBody: "See the assets to download and install."
-          releaseDraft: ${{ steps.release-state.outputs.draft }}
+          releaseBody: ${{ needs.prepare.outputs.notes }}
+          releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
 
@@ -168,10 +236,37 @@ jobs:
         with:
           tagName: ${{ env.RELEASE_TAG }}
           releaseName: "Kite ${{ env.RELEASE_TAG }}"
-          releaseBody: "See the assets to download and install."
-          releaseDraft: ${{ steps.release-state.outputs.draft }}
+          releaseBody: ${{ needs.prepare.outputs.notes }}
+          releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Package macOS app archive for Nix
+        if: startsWith(matrix.platform, 'macos')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${RELEASE_TAG#v}"
+          if [[ "${{ matrix.rust-target }}" == "aarch64-apple-darwin" ]]; then
+            ARCH="aarch64"
+          else
+            ARCH="x64"
+          fi
+
+          APP="$(find "src-tauri/target/${{ matrix.rust-target }}/release/bundle/macos" \
+            -maxdepth 1 -name '*.app' -type d | head -n1)"
+          if [[ -z "$APP" ]]; then
+            echo "::error::macOS app bundle was not produced."
+            exit 1
+          fi
+
+          ARCHIVE="$RUNNER_TEMP/Kite_${VERSION}_${ARCH}.app.tar.gz"
+          tar -czf "$ARCHIVE" -C "$(dirname "$APP")" "$(basename "$APP")"
+          gh release upload "$RELEASE_TAG" "$ARCHIVE" \
+            --clobber --repo "$GITHUB_REPOSITORY"
 
       # Strip the bundled libwayland-* libs from the AppImage so it loads the
       # host copies at runtime. The Ubuntu 22.04 build host ships libwayland
@@ -234,3 +329,90 @@ jobs:
           gh release delete-asset "$RELEASE_TAG" "$BASENAME.sig" --yes --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
           gh release upload "$RELEASE_TAG" "$APPIMAGE" \
             --clobber --repo "$GITHUB_REPOSITORY"
+
+  publish-release:
+    needs: publish-tauri
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-notes
+          path: .tmp/release-notes
+
+      - name: Download draft assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir release-assets \
+            --clobber
+          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -gt 0
+
+      - name: Generate and upload SHA256 sidecars
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          find . -maxdepth 1 -type f ! -name '*.sha256' -printf '%f\n' |
+            while IFS= read -r asset; do
+              sha256sum "$asset" > "$asset.sha256"
+            done
+          gh release upload "$RELEASE_TAG" *.sha256 \
+            --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Publish complete GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Kite $RELEASE_TAG" \
+            --notes-file .tmp/release-notes/release-notes.md \
+            --draft=false \
+            --latest
+
+  publish-gitee:
+    needs: publish-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check Gitee token
+        id: gitee-token
+        shell: bash
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          if [[ -n "${GITEE_TOKEN:-}" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::GITEE_TOKEN is not configured; skipping the Gitee mirror."
+          fi
+
+      - uses: actions/download-artifact@v7
+        if: steps.gitee-token.outputs.enabled == 'true'
+        with:
+          name: release-notes
+          path: .tmp/release-notes
+
+      - name: Mirror release to Gitee
+        if: steps.gitee-token.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          pwsh -NoProfile -File scripts/sync-to-gitee.ps1 \
+            -Tag "$RELEASE_TAG" \
+            -FromGitHub \
+            -NotesFile ".tmp/release-notes/release-notes.md"
