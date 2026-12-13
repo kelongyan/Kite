@@ -21,10 +21,9 @@ body:
     attributes:
       label: Operating system
       options:
-        - macOS (Apple Silicon)
-        - macOS (Intel)
-        - Linux
-        - Windows
+        - Windows (official package)
+        - macOS (source build)
+        - Linux (source build)
     validations:
       required: true
 

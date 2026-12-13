@@ -4,7 +4,7 @@
   <h1>Kite</h1>
 
   <p><strong>轻量开源的桌面终端模拟器</strong></p>
-  <p>一个终端优先、跨平台的轻量桌面终端。</p>
+  <p>终端优先、Windows 官方维护，其他平台可自行源码编译。</p>
 
   <p>
     <a href="https://github.com/kelongyan/Kite/releases/latest">
@@ -13,7 +13,7 @@
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="license" />
     </a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="platform" />
+    <img src="https://img.shields.io/badge/platform-Windows%20official-lightgrey" alt="platform" />
     <img src="https://img.shields.io/badge/Tauri-2.x-24c8db" alt="Tauri 2" />
   </p>
 
@@ -30,9 +30,11 @@
 
 ---
 
-Kite 是一个基于 Tauri 2、Rust、React 和 TypeScript 构建的开源桌面终端模拟器。它提供多标签、分屏的原生终端体验，界面只有标签栏和终端，让你在一个干净的窗口里专注跑命令。
+Kite 是一个基于 Tauri 2、Rust、React 和 TypeScript 构建的开源桌面终端模拟器。它提供多标签、分屏的原生终端体验，界面只有标签栏和终端。
 
 项目当前的定位是一个终端优先的高性能桌面终端模拟器。你可以继续使用熟悉的 shell 和本地工具，在统一轻量的工作环境中高效工作。
+
+官方只维护和发布 Windows 版本。macOS 与 Linux 不提供官方安装包或兼容性承诺，需要自行从源码构建。
 
 ## 核心能力
 
@@ -45,7 +47,7 @@ Kite 是一个基于 Tauri 2、Rust、React 和 TypeScript 构建的开源桌面
 ## 适合谁
 
 - 日常大量使用终端和 CLI 工具的开发者。
-- 想要一个轻快、跨平台、支持多标签和分屏的纯终端模拟器的用户。
+- 想要一个轻快、支持多标签和分屏的纯终端模拟器的 Windows 用户。
 
 ## 安装
 
@@ -56,15 +58,9 @@ Kite 是一个基于 Tauri 2、Rust、React 和 TypeScript 构建的开源桌面
 
 GitHub 是源仓库，Gitee 是国内镜像。两个渠道使用相同 tag、安装包和 SHA256。
 
-Windows 用户如果首次启动时看到 SmartScreen 提示，这是因为当前安装包未进行商业代码签名。可以点击“更多信息”，再选择“仍要运行”。
+官方安装包为 Windows x64 NSIS。首次启动时如果看到 SmartScreen 提示，这是因为安装包未进行商业代码签名。可以点击“更多信息”，再选择“仍要运行”。
 
-Linux 用户可以选择 AppImage、deb、rpm 或 Nix 相关方式。使用 AppImage 时如果系统缺少 FUSE，可尝试：
-
-```sh
-./Kite_*.AppImage --appimage-extract-and-run
-```
-
-macOS 同时提供 Intel 与 Apple Silicon 安装包。应用内“检查更新”会在 Gitee 与 GitHub 之间自动回退，并打开可用的发布页。
+macOS 和 Linux 用户请拉取源码自行编译。应用内“检查更新”会在 Gitee 与 GitHub 之间自动回退，并打开可用的发布页。
 
 ## 从源码运行
 
@@ -87,6 +83,8 @@ pnpm tauri dev
 ```sh
 pnpm tauri build
 ```
+
+在 Windows 上，官方构建目标固定为 NSIS x64 安装包。macOS/Linux 的 bundle 配置不再由本项目维护，源码构建者可按所在平台自行调整 Tauri 配置。
 
 **常用检查**
 

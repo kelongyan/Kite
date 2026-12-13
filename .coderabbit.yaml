@@ -94,7 +94,7 @@ reviews:
         injection, path traversal, secret exposure.
         (6) Correctness: edge cases, error and failure handling, race conditions,
         rollback on partial failure.
-        (7) UX: loading/empty/error/large-data states, cross-platform parity, polish.
+        (7) UX: loading/empty/error/large-data states, Windows parity, polish.
         (8) Scope: flag mixed-concern PRs bundling unrelated changes; they should be
         split.
     - path: "src-tauri/**/*.rs"
@@ -121,18 +121,19 @@ reviews:
         belong in modules/<area> with App.tsx as a thin coordinator.
     - path: ".github/workflows/**"
       instructions: >-
-        Release pipeline is high blast radius. Flag anything that could break
-        cross-platform artifact production, the macOS signing gate, the AppImage
-        wayland-library fixup, release-note extraction, checksum generation, or the
-        Gitee mirror. Updater artifacts are disabled, so there is no latest.json or
-        signature flow to protect.
+        Release pipeline is high blast radius. Official releases are Windows-only.
+        Flag anything that could break NSIS artifact production, release-note
+        extraction, checksum generation, or the Gitee mirror. Do not reintroduce
+        macOS/Linux release assets, Apple signing, AppImage fixups, or Nix binary
+        packaging. Updater artifacts remain disabled.
     - path: "**/*.{md,mdx}"
       instructions: >-
         Only flag substance, not style. Kite is positioned terminal-first; flag
         README or marketing rewrites that reframe it as an IDE or generic developer
         environment, and flag docs that claim removed features (editor, Markdown
         preview, Git panel, SFTP, block terminals, file-explorer sidebar) still
-        exist.
+        exist. Official packages are Windows-only; macOS/Linux are source-build
+        paths without compatibility promises.
 
   tools:
     gitleaks:

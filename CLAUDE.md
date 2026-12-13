@@ -10,8 +10,8 @@
 
 当前项目状态：
 
-- 开发版本：`2.0.0`
-- 平台：Windows、macOS、Linux
+- 官方维护和发布平台：Windows
+- macOS、Linux：只接受源码自行编译，不提供官方安装包或兼容性承诺
 - GitHub：`kelongyan/Kite`
 - Gitee：`yankelong/Kite` 镜像
 
