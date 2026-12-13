@@ -225,7 +225,7 @@ UI 只使用语义 token 和现有动画 utility，不在组件里堆裸毫秒�
 - Gitee 是代码与 Release 的单向镜像，服务国内下载。
 - GitHub Actions 在所有平台构建完成后统一补 SHA256、写入精简发布说明并把 draft 发布。
 - Release 说明来自 annotated tag 中由最近 commit 归纳的摘要，不直接堆砌原始 commit。
-- Gitee 同步由 `scripts/sync-to-gitee.ps1` 完成。GitHub 配置 `GITEE_TOKEN` secret 后可自动镜像，也可在本地使用 `.gitee-token`。
+- GitHub Release 完成后，由维护者在 Windows 本地运行 `scripts/sync-to-gitee.ps1` 同步代码、tag 和安装包到 Gitee。本地凭据保存在 gitignored 的 `.gitee-token`。
 - 应用内更新检查同时查询 Gitee 与 GitHub，按语义版本选择较新结果，并打开对应发布页。
 
 完整流程见 `RULE.md`。
