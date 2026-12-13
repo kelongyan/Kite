@@ -81,7 +81,7 @@ if ($FromGitHub) {
   $downloadRoot = Join-Path $root ".tmp/gitee-release-$Tag"
   New-Item -ItemType Directory -Force -Path $downloadRoot | Out-Null
   Write-Host "[download] Fetch $Tag assets from GitHub..." -ForegroundColor Cyan
-  gh release download $Tag --repo kelongjian/Kite --dir $downloadRoot --clobber
+  gh release download $Tag --repo kelongyan/Kite --dir $downloadRoot --clobber
   if ($LASTEXITCODE -ne 0) {
     throw "gh release download failed with exit code $LASTEXITCODE"
   }
@@ -90,7 +90,7 @@ if ($FromGitHub) {
     Select-Object -ExpandProperty FullName
 
   if (-not $NotesFile) {
-    $release = gh release view $Tag --repo kelongjian/Kite --json body | ConvertFrom-Json
+    $release = gh release view $Tag --repo kelongyan/Kite --json body | ConvertFrom-Json
     if (-not $release.body) {
       throw "GitHub release $Tag has no release body."
     }
