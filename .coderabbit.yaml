@@ -122,9 +122,10 @@ reviews:
     - path: ".github/workflows/**"
       instructions: >-
         Release pipeline is high blast radius. Flag anything that could break
-        cross-platform artifact production, the macOS signing gate, or the AppImage
-        wayland-library fixup. Updater artifacts are disabled, so there is no
-        latest.json or signature flow to protect.
+        cross-platform artifact production, the macOS signing gate, the AppImage
+        wayland-library fixup, release-note extraction, checksum generation, or the
+        Gitee mirror. Updater artifacts are disabled, so there is no latest.json or
+        signature flow to protect.
     - path: "**/*.{md,mdx}"
       instructions: >-
         Only flag substance, not style. Kite is positioned terminal-first; flag
@@ -154,7 +155,7 @@ knowledge_base:
   code_guidelines:
     enabled: true
     filePatterns:
-      - "docs/**/*.md"
+      - "README.md"
       - "**/CLAUDE.md"
       - "**/AGENTS.md"
   learnings:

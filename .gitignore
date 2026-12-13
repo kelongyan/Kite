@@ -41,3 +41,6 @@ output/
 
 # Local-only project rules (never commit)
 RULE.md
+docs/
+.tmp/
+.gitee-token

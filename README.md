@@ -20,6 +20,8 @@
   <p>
     <a href="https://github.com/kelongyan/Kite/releases/latest">下载安装包</a>
     ·
+    <a href="https://gitee.com/yankelong/Kite/releases/latest">Gitee 镜像</a>
+    ·
     <a href="https://github.com/kelongyan/Kite">查看源码</a>
     ·
     <a href="https://github.com/kelongyan/Kite/issues">反馈问题</a>
@@ -47,7 +49,12 @@ Kite 是一个基于 Tauri 2、Rust、React 和 TypeScript 构建的开源桌面
 
 ## 安装
 
-最新版本请前往 [Releases](https://github.com/kelongyan/Kite/releases/latest) 下载。
+最新版本可从任一渠道下载：
+
+- [GitHub Releases](https://github.com/kelongyan/Kite/releases/latest)
+- [Gitee Releases](https://gitee.com/yankelong/Kite/releases/latest)
+
+GitHub 是源仓库，Gitee 是国内镜像。两个渠道使用相同 tag、安装包和 SHA256。
 
 Windows 用户如果首次启动时看到 SmartScreen 提示，这是因为当前安装包未进行商业代码签名。可以点击“更多信息”，再选择“仍要运行”。
 
@@ -56,6 +63,8 @@ Linux 用户可以选择 AppImage、deb、rpm 或 Nix 相关方式。使用 AppI
 ```sh
 ./Kite_*.AppImage --appimage-extract-and-run
 ```
+
+macOS 同时提供 Intel 与 Apple Silicon 安装包。应用内“检查更新”会在 Gitee 与 GitHub 之间自动回退，并打开可用的发布页。
 
 ## 从源码运行
 
