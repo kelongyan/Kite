@@ -21,7 +21,7 @@ Examples: feat(terminal): add split panes / fix(explorer): close button alignmen
 - [ ] (If you touched `src-tauri/`) `cargo test --locked` and `cargo clippy --all-targets --locked -- -D warnings` clean
 - [ ] (If you changed a `#[tauri::command]` signature) called out below so the FE caller can be updated in lockstep
 - [ ] (If UI) tested in `pnpm tauri dev`
-- [ ] Platforms tested: <!-- macOS / Linux / Windows -->
+- [ ] Windows tested for official release paths; macOS/Linux source-only changes were compiled if relevant
 - [ ] Shells tested (if relevant): <!-- bash / zsh / fish / pwsh / cmd -->
 
 

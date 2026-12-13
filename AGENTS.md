@@ -6,7 +6,7 @@
 
 ## 1. 项目范围
 
-Kite 是轻量、终端优先的开源桌面终端模拟器，维护 Windows、macOS 和 Linux。
+Kite 是轻量、终端优先的开源桌面终端模拟器。官方只维护和发布 Windows 版本。macOS 与 Linux 不提供官方安装包或兼容性承诺，用户需要自行从源码编译。
 
 - 桌面框架：Tauri 2
 - 后端：Rust 2021、`portable-pty`
@@ -211,12 +211,12 @@ UI 只使用语义 token 和现有动画 utility，不在组件里堆裸毫秒�
 
 ## 10. 窗口、平台与构建
 
-- macOS 使用 overlay title bar 和原生 traffic lights。
-- Windows/Linux 使用透明无边框窗口与 React 标题栏控件。
+- Windows 是唯一官方发布平台，使用透明无边框窗口与 React 标题栏控件。
+- macOS/Linux 的源码仍保留部分平台适配，但发布包、签名和系统集成不在维护范围内。
 - `tauri.windows.conf.json` / `tauri.linux.conf.json` 的 `app.windows` 是整组替换。修改平台窗口时必须写全所有需要字段，不能只写差异。
 - 窗口位置恢复由 `tauri-plugin-window-state` 完成，并由 `restoreWindowState` 设置门控。Rust 在 builder 启动前直接读取 `kite-settings.json`，因为插件在 window-ready 时早于 `setup` 恢复几何。
 - 本地 Windows 打包只生成 NSIS exe，`webviewInstallMode = "skip"` 是有意配置。
-- GitHub Release 在三个平台构建原生 bundle。Windows 只上传 NSIS；Linux 上传 AppImage/deb/rpm；macOS 上传 dmg 和 `.app.tar.gz`。
+- GitHub Release 只构建 Windows NSIS x64 安装包。不得重新加入 macOS/Linux 官方资产、AppImage 修复、Apple 签名或 Nix 二进制包装。
 - 更新安装器未启用，`createUpdaterArtifacts = false`。应用内“检查更新”只比较版本并打开发布页，不下载或执行安装包。
 
 ## 11. 发布渠道
@@ -240,7 +240,7 @@ UI 只使用语义 token 和现有动画 utility，不在组件里堆裸毫秒�
 | Rust | `cargo fmt --all --check`、`cargo check --all-targets --locked`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo nextest run --locked` |
 | Windows PTY/ConPTY | Windows 原生测试 + `scripts/width-probe/probe.py` + 实机终端冒烟 |
 | UI/标签/主题 | Playwright 或 `pnpm tauri dev` 交互验证，覆盖明暗、缩放和 reduced motion |
-| Release | 三平台 CI 全绿、Release assets 完整、SHA256、GitHub + Gitee、更新检查可用 |
+| Release | Windows CI 全绿、NSIS 与 SHA256 完整、GitHub + Gitee、更新检查可用 |
 
 以下改动必须补或扩展测试：
 
@@ -250,7 +250,7 @@ UI 只使用语义 token 和现有动画 utility，不在组件里堆裸毫秒�
 - tab/pane tree 变换、cwd 继承、OSC 和 prompt 解析。
 - 更新版本比较与发布源选择。
 
-UI 外观本身不强制新增单元测试，但交互、状态和跨平台回归需要 Playwright 或实机覆盖。
+UI 外观本身不强制新增单元测试，但 Windows 交互、状态和终端回归需要 Playwright 或实机覆盖。
 
 ## 13. 编码与提交约定
 
@@ -266,7 +266,7 @@ UI 外观本身不强制新增单元测试，但交互、状态和跨平台回�
 ## 14. 完成标准
 
 1. 功能从正常入口可用，失败路径能恢复。
-2. Windows/macOS/Linux 的平台差异有明确处理。
+2. 官方 Windows 路径完整可用，源码中的其他平台分支不会被误称为受支持发行版。
 3. PTY、renderer、tab 和 IPC 的关键不变量未被破坏。
 4. 相关测试、构建、包体和 Rust 门禁通过。
 5. README、本文件和 `RULE.md` 没有过期信息。
