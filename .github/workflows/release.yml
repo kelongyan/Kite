@@ -181,4 +181,3 @@ jobs:
             --notes-file .tmp/release-notes/release-notes.md \
             --draft=false \
             --latest
-
