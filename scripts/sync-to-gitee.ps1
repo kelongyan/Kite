@@ -56,9 +56,14 @@ $giteePushUrl = "https://oauth2:$Token@gitee.com/$Owner/$Repo.git"
 $api = "https://gitee.com/api/v5/repos/$Owner/$Repo"
 
 Write-Host "[sync] Push main and tags to Gitee..." -ForegroundColor Cyan
-git push $giteePushUrl refs/heads/main:refs/heads/main --tags
-if ($LASTEXITCODE -ne 0) {
-  throw "git push to Gitee failed with exit code $LASTEXITCODE"
+$previousTerminalPrompt = $env:GIT_TERMINAL_PROMPT
+$env:GIT_TERMINAL_PROMPT = "0"
+git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 `
+  push $giteePushUrl refs/heads/main:refs/heads/main --tags
+$pushExitCode = $LASTEXITCODE
+$env:GIT_TERMINAL_PROMPT = $previousTerminalPrompt
+if ($pushExitCode -ne 0) {
+  throw "git push to Gitee failed with exit code $pushExitCode"
 }
 Write-Host "[ok] Code and tags mirrored." -ForegroundColor Green
 
