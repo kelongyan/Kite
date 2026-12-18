@@ -230,6 +230,7 @@ UI 只使用语义 token 和现有动画 utility，不在组件里堆裸毫秒�
 - Release 说明来自 annotated tag 中由最近 commit 归纳的摘要，不直接堆砌原始 commit。
 - GitHub Release 完成后，由维护者在 Windows 本地运行 `scripts/sync-to-gitee.ps1` 同步代码、tag 和安装包到 Gitee。本地凭据保存在 gitignored 的 `.gitee-token`。
 - 应用内更新检查同时查询 Gitee 与 GitHub，按语义版本选择较新结果。同版本下优先完整资产，再由 Gitee 优先于 GitHub；下载与安装不跳转浏览器。
+- 主窗口启动后静默检查一次（延迟 3 秒，失败静默）；发现新版本自动弹窗，关闭后同版本当天不再自动弹出，手动检查不受免打扰影响。
 
 完整流程见 `RULE.md`。
 

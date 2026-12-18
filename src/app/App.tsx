@@ -59,7 +59,16 @@ import {
 import { getLeafShellAndCwd } from "@/modules/terminal/lib/useTerminalSession";
 import { PasteGuardDialog } from "@/modules/terminal/PasteGuardDialog";
 import { ThemeProvider } from "@/modules/theme";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useStartupUpdateCheck } from "@/modules/update/useStartupUpdateCheck";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { CloseDialogs } from "./components/CloseDialogs";
 import { WorkspaceSurface } from "./components/WorkspaceSurface";
 import { useHomeLocation } from "./hooks/useHomeLocation";
@@ -67,6 +76,14 @@ import { useTabCloseGuards } from "./hooks/useTabCloseGuards";
 import { useWorkspaceLayouts } from "./hooks/useWorkspaceLayouts";
 
 const NO_TASKS: readonly TerminalTaskEntry[] = [];
+
+// Lazy: an update dialog only matters when a check found a newer release, so
+// its chunk stays out of the startup bundle.
+const LazyUpdateDialog = lazy(() =>
+  import("@/modules/update/UpdateDialog").then((m) => ({
+    default: m.UpdateDialog,
+  })),
+);
 
 /** Compact wall-clock duration for command-finished notifications (7.2s, 44s, 2m 05s). */
 function formatCommandDuration(ms: number): string {
@@ -438,6 +455,10 @@ export default function App() {
     void applyQuakePreference(quakeEnabled);
   }, [quakeEnabled]);
 
+  // One silent update check per launch, from the main window only: secondary
+  // windows share the same release feed and would pop duplicate dialogs.
+  const startupUpdate = useStartupUpdateCheck(primary && booted);
+
   // Session restore runs once, before the first tab warms: an explicit launch
   // directory means the user asked to open a folder, so skip the layout.
   useEffect(() => {
@@ -765,6 +786,17 @@ export default function App() {
           />
 
           <PasteGuardDialog />
+
+          {startupUpdate.info && (
+            <Suspense fallback={null}>
+              <LazyUpdateDialog
+                open={startupUpdate.open}
+                info={startupUpdate.info}
+                currentVersion={startupUpdate.currentVersion}
+                onClose={startupUpdate.close}
+              />
+            </Suspense>
+          )}
         </div>
       </TooltipProvider>
     </ThemeProvider>

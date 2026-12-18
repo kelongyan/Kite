@@ -5,7 +5,8 @@
       "dist/assets/main-*.js",
       "dist/assets/react-*.js",
       "dist/assets/radix-*.js",
-      "dist/assets/alert-dialog-*.js",
+      "dist/assets/app-*.js",
+      "dist/assets/updatePrompt-*.js",
       "dist/assets/xterm-*.js"
     ],
     "limit": "540 KB",

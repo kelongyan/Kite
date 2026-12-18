@@ -45,6 +45,30 @@
         return false;
       case "plugin:path|resolve_directory":
         return "C:/test-home";
+      case "plugin:app|version":
+        return "2.0.3";
+      case "check_for_update": {
+        if (sessionStorage.getItem("mockUpdate")) {
+          return {
+            latest: "9.9.9",
+            notes: "## 本版亮点\n- 改进 **更新体验**",
+            download_url: null,
+            sha256: null,
+            release_page: "https://github.com/kelongyan/Kite/releases",
+            source: "gitee",
+          };
+        }
+        // The startup update check must stay silent (no newer release) so the
+        // dialog never pops over unrelated regressions.
+        return {
+          latest: null,
+          notes: null,
+          download_url: null,
+          sha256: null,
+          release_page: "https://github.com/kelongyan/Kite/releases",
+          source: "gitee",
+        };
+      }
       case "plugin:store|load":
         return 1;
       case "plugin:store|entries":

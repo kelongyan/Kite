@@ -481,6 +481,24 @@ html[data-theme-swapping] *::after {
   animation: kite-copied-bubble 1.2s var(--ease-premium) both;
 }
 
+/* One-shot confirmation pop for the update dialog's verified check. */
+@keyframes kite-verified-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  60% {
+    transform: scale(1.08);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.kite-verified-pop {
+  animation: kite-verified-pop var(--dur-slow) var(--ease-premium) both;
+}
+
 @keyframes kite-settings-section-in {
   from {
     opacity: 0;

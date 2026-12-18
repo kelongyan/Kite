@@ -1,6 +1,12 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useMessages } from "@/modules/i18n";
+import { UpdateDialog } from "@/modules/update/UpdateDialog";
+import {
+  checkForUpdate,
+  normalizeError,
+  type UpdateCheckResult,
+} from "@/modules/update/update";
 import {
   AlertCircleIcon,
   CheckmarkCircle02Icon,
@@ -14,12 +20,6 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { arch, platform } from "@tauri-apps/plugin-os";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "../components/SectionHeader";
-import { UpdateDialog } from "../components/UpdateDialog";
-import {
-  checkForUpdate,
-  normalizeError,
-  type UpdateCheckResult,
-} from "../lib/update";
 
 const REPO_URL = "https://github.com/kelongyan/Kite";
 
