@@ -6,9 +6,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { cn } from "@/lib/utils";
 import { useMessages } from "@/modules/i18n";
 import {
   AlertCircleIcon,
+  ArrowDown01Icon,
   ArrowRight01Icon,
   Cancel01Icon,
   CheckmarkCircle02Icon,
@@ -17,8 +19,8 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useRef, useState } from "react";
-import { parseReleaseNotes } from "../lib/releaseNotes";
+import { useEffect, useId, useRef, useState } from "react";
+import { parseReleaseNotes } from "./releaseNotes";
 import {
   downloadUpdate,
   formatBytes,
@@ -27,7 +29,8 @@ import {
   type UpdateCheckResult,
   type UpdateDownloadEvent,
   type UpdateDownloadResult,
-} from "../lib/update";
+} from "./update";
+import { dismissUpdatePrompt } from "./updatePrompt";
 
 type Installer = Extract<UpdateDownloadResult, { status: "ready" }>;
 type Phase =
@@ -69,7 +72,9 @@ export function UpdateDialog({
   const [installer, setInstaller] = useState<Installer | null>(null);
   const [failure, setFailure] = useState<Failure>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notesOpen, setNotesOpen] = useState(true);
   const operation = useRef<AbortController | null>(null);
+  const notesId = useId();
 
   useEffect(() => {
     setPhase("available");
@@ -101,6 +106,13 @@ export function UpdateDialog({
       : phase === "verifying" || phase === "ready"
         ? 100
         : undefined;
+
+  // Closing the dialog (either button) silences this version for today so the
+  // silent startup check does not pop the same prompt again.
+  function requestClose() {
+    if (updateInfo.latest) dismissUpdatePrompt(updateInfo.latest);
+    onClose();
+  }
 
   async function openReleasePage() {
     try {
@@ -169,7 +181,7 @@ export function UpdateDialog({
     setError(null);
     try {
       await launchInstallerAndExit(installer.installerPath);
-      onClose();
+      requestClose();
     } catch (reason) {
       setFailure("install");
       setError(normalizeError(reason));
@@ -272,7 +284,7 @@ export function UpdateDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next && canClose) onClose();
+        if (!next && canClose) requestClose();
       }}
     >
       <DialogContent
@@ -293,8 +305,19 @@ export function UpdateDialog({
           </div>
           <div className="min-w-0 flex-1">
             <DialogTitle className="text-[15px]">{messages.title}</DialogTitle>
-            <DialogDescription className="mt-1 text-[11.5px]">
-              {messages.description}
+            <DialogDescription className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px]">
+              <span className="font-mono">
+                {versionLabel(currentVersion || "—")}
+              </span>
+              <HugeiconsIcon
+                icon={ArrowRight01Icon}
+                size={12}
+                strokeWidth={1.75}
+                className="shrink-0"
+              />
+              <span className="truncate font-mono font-semibold text-primary">
+                {versionLabel(updateInfo.latest ?? "—")}
+              </span>
             </DialogDescription>
           </div>
           <Button
@@ -302,55 +325,15 @@ export function UpdateDialog({
             size="icon-sm"
             disabled={!canClose}
             aria-label={messages.close}
-            onClick={onClose}
+            onClick={requestClose}
           >
             <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
           </Button>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <div className="rounded-xl border border-border/60 bg-card/60 p-4">
-            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-              <div>
-                <div className="text-[11px] text-muted-foreground">
-                  {messages.current}
-                </div>
-                <div className="mt-1 font-mono text-[15px] font-semibold">
-                  {versionLabel(currentVersion || "—")}
-                </div>
-              </div>
-              <HugeiconsIcon
-                icon={ArrowRight01Icon}
-                size={16}
-                strokeWidth={1.75}
-                className="text-muted-foreground"
-              />
-              <div className="text-right">
-                <div className="text-[11px] text-muted-foreground">
-                  {messages.latest}
-                </div>
-                <div className="mt-1 font-mono text-[15px] font-semibold">
-                  {versionLabel(updateInfo.latest ?? "—")}
-                </div>
-              </div>
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-1 text-[10.5px] font-medium text-secondary-foreground">
-                <span className="size-1.5 rounded-full bg-[var(--ok)]" />
-                {updateInfo.source === "gitee"
-                  ? messages.gitee
-                  : messages.github}
-              </span>
-              {updateInfo.sha256 && (
-                <span className="font-mono text-[10.5px] text-muted-foreground">
-                  SHA256 · {updateInfo.sha256.slice(0, 8)}
-                </span>
-              )}
-            </div>
-          </div>
-
           <div
-            className="mt-3 rounded-xl border border-border/60 bg-muted/30 p-3.5"
+            className="rounded-xl border border-border/60 bg-muted/30 p-3.5"
             data-phase={phase}
           >
             <div className="flex items-center justify-between gap-3">
@@ -360,7 +343,7 @@ export function UpdateDialog({
                     icon={CheckmarkCircle02Icon}
                     size={14}
                     strokeWidth={1.75}
-                    className="shrink-0 text-[var(--ok)]"
+                    className="kite-verified-pop shrink-0 text-[var(--ok)]"
                   />
                 ) : phase === "error" ? (
                   <HugeiconsIcon
@@ -438,20 +421,55 @@ export function UpdateDialog({
             )}
           </div>
 
-          <div className="mt-4">
-            <div className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-              {messages.notes}
-            </div>
-            <ScrollArea className="mt-2 h-36 rounded-xl border border-border/60 bg-background/50">
-              {updateInfo.notes ? (
-                <ReleaseNotesContent markdown={updateInfo.notes} />
-              ) : (
-                <p className="p-3 text-[11.5px] text-muted-foreground">
-                  {messages.noNotes}
-                </p>
-              )}
-            </ScrollArea>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-1 text-[10.5px] font-medium text-secondary-foreground">
+              <span className="size-1.5 rounded-full bg-[var(--ok)]" />
+              {updateInfo.source === "gitee" ? messages.gitee : messages.github}
+            </span>
+            {updateInfo.sha256 && (
+              <span className="font-mono text-[10.5px] text-muted-foreground">
+                SHA256 · {updateInfo.sha256.slice(0, 8)}
+              </span>
+            )}
           </div>
+
+          <section className="mt-4">
+            <button
+              type="button"
+              aria-expanded={notesOpen}
+              aria-controls={notesId}
+              className="flex items-center gap-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase transition-colors duration-[var(--dur-fast)] ease-[var(--ease-soft)] hover:text-foreground"
+              onClick={() => setNotesOpen((open) => !open)}
+            >
+              <HugeiconsIcon
+                icon={ArrowDown01Icon}
+                size={12}
+                strokeWidth={2}
+                className={cn(
+                  "transition-transform duration-[var(--dur-fast)] ease-[var(--ease-soft)]",
+                  notesOpen && "rotate-180",
+                )}
+              />
+              {messages.notes}
+            </button>
+            <div
+              id={notesId}
+              className="kite-reveal mt-2"
+              data-state={notesOpen ? "open" : "closed"}
+            >
+              <div>
+                <ScrollArea className="h-36 rounded-xl border border-border/60 bg-background/50">
+                  {updateInfo.notes ? (
+                    <ReleaseNotesContent markdown={updateInfo.notes} />
+                  ) : (
+                    <p className="p-3 text-[11.5px] text-muted-foreground">
+                      {messages.noNotes}
+                    </p>
+                  )}
+                </ScrollArea>
+              </div>
+            </div>
+          </section>
         </div>
 
         <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border/60 px-5 py-3">
@@ -484,7 +502,7 @@ export function UpdateDialog({
                   variant="outline"
                   size="sm"
                   disabled={!canClose}
-                  onClick={onClose}
+                  onClick={requestClose}
                 >
                   {messages.later}
                 </Button>

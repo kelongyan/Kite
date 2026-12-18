@@ -132,6 +132,19 @@ class TerminalBrowserTests(unittest.TestCase):
         self.page.wait_for_timeout(1000)  # Past the layout save debounce.
         self.assertEqual(self.page.evaluate("terminalProbe.preferences.sessionLayout"), "primary")
 
+    def test_startup_update_prompt_and_dismissal(self):
+        self.page.evaluate("() => sessionStorage.setItem('mockUpdate', '1')")
+        self.page.reload(wait_until="domcontentloaded")
+        dialog = self.page.get_by_role("dialog")
+        expect(dialog).to_be_visible(timeout=TIMEOUT_MS)
+        expect(dialog.get_by_text("v9.9.9")).to_be_visible()
+        dialog.get_by_role("button", name="关闭").click()
+        expect(dialog).to_be_hidden()
+        record = self.page.evaluate(
+            "() => JSON.parse(localStorage.getItem('kite-update-dismissed'))"
+        )
+        self.assertEqual(record["version"], "9.9.9")
+
     def test_restore_finishes_before_first_spawn_and_save(self):
         self.page.evaluate("""() => {
           sessionStorage.holdRestore = '1';
