@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   findUnavailableFonts,
@@ -262,15 +265,18 @@ describe("ensureMonoFontsLoaded weight handling", () => {
   });
 
   it("probes the symbol face with a character inside its unicode-range", async () => {
-    // document.fonts.load() probes with a space by default. The symbol face
-    // is range-restricted and does not cover U+0020, so the default probe
-    // matches nothing and the file is never fetched.
+    // document.fonts.load() probes with a space by default. The symbol faces
+    // are range-restricted and do not cover U+0020, so the default probe
+    // matches nothing and the files are never fetched. The probe string
+    // carries one character from every declared range (Fira box drawing,
+    // Cascadia braille, Noto Symbols 2, Noto Symbols) so a single call
+    // settles all of them.
     const { probes } = stubFontLoader();
     const { ensureMonoFontsLoaded } = await import("./fonts");
     await ensureMonoFontsLoaded("400");
-    const symbolIndex = probes.indexOf("\u2500");
+    const symbolIndex = probes.indexOf("\u2500\u280b\u23f5\u23bf");
     expect(symbolIndex).toBeGreaterThanOrEqual(0);
-    expect(probes.filter((text) => text === "\u2500").length).toBe(2);
+    expect(probes.filter((text) => text === "\u2500\u280b\u23f5\u23bf").length).toBe(2);
   });
 
   it("maps bold to 700 and normal to 400", async () => {
@@ -281,5 +287,67 @@ describe("ensureMonoFontsLoaded weight handling", () => {
     expect(loaded).not.toContain('bold 14px "Kite Mono"');
     await ensureMonoFontsLoaded("normal");
     expect(loaded).toContain('400 14px "Kite Mono"');
+  });
+});
+
+describe("bundled symbol coverage contract", () => {
+  // Glyphs the primary agent CLIs (Claude Code, Codex, opencode) draw into
+  // their pinned frames: box drawing and blocks, braille spinners, the
+  // bypass triangles, the tool gutter mark, star spinners, geometric
+  // bullets, and the prompt angle bracket. Every one must be declared
+  // inside a bundled "Kite Mono Symbols" face, or it silently resolves
+  // against a system font whose advance does not match the terminal cell.
+  const REQUIRED_GLYPHS = [
+    0x2500, 0x256d, 0x2588, 0x2594, 0x23b8, 0x23bf, 0x23f5, 0x23fa,
+    0x2722, 0x2733, 0x2736, 0x273b, 0x273d, 0x276f, 0x25b6, 0x25c8,
+    0x25cf, 0x2800, 0x280b, 0x28ff,
+  ];
+
+  const cssPath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../styles/fonts.css",
+  );
+  const css = readFileSync(cssPath, "utf8");
+  const symbolFaces =
+    css
+      .match(/@font-face\s*\{[^}]*\}/g)
+      ?.filter((block) => /font-family:\s*'Kite Mono Symbols'/.test(block)) ??
+    [];
+
+  const declaredRanges = symbolFaces.flatMap((block) => {
+    const match = block.match(/unicode-range:\s*([^;]+);/);
+    if (!match) return [];
+    return match[1]
+      .split(",")
+      .map((token) => token.trim().replace("U+", ""))
+      .map((token) => {
+        const [lo, hi] = token.split("-");
+        const start = Number.parseInt(lo, 16);
+        const end = hi ? Number.parseInt(hi, 16) : start;
+        return [start, end] as const;
+      });
+  });
+
+  it("declares every agent-CLI glyph inside the bundled symbol faces", () => {
+    for (const codepoint of REQUIRED_GLYPHS) {
+      expect(
+        declaredRanges.some(([lo, hi]) => lo <= codepoint && codepoint <= hi),
+        `U+${codepoint.toString(16).toUpperCase()} is not covered by a Kite Mono Symbols face`,
+      ).toBe(true);
+    }
+  });
+
+  it("references bundled fontsource files that exist on disk", () => {
+    expect(symbolFaces.length).toBeGreaterThan(0);
+    for (const block of symbolFaces) {
+      const source = block.match(/url\('([^']+)'\)/)?.[1];
+      expect(source, "symbol face without a url() source").toBeTruthy();
+      const filePath = resolve(
+        dirname(cssPath),
+        "../../node_modules",
+        source ?? "",
+      );
+      expect(existsSync(filePath), `${source} is missing`).toBe(true);
+    }
   });
 });

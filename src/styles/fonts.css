@@ -134,6 +134,81 @@
     U+2000-2001, U+2004-2008, U+200A, U+23B8-23BD, U+2500-259F;
 }
 
+/* Kite Mono Symbols, agent-CLI set (bundled Cascadia Code, Noto Sans
+   Symbols and Noto Sans Symbols 2) - the glyphs Claude Code, Codex and
+   opencode draw their pinned bottom frames with: braille spinners, the
+   bypass triangles, the star spinner, geometric bullets, and the prompt
+   angle bracket. None of these live in the Fira Code symbols2 file or the
+   JetBrains Mono subsets, so before this set they resolved against
+   whatever system font happened to cover them: Segoe UI Symbol renders
+   U+23F5 with a full-em advance inside a 0.6em cell, so the bypass
+   triangles came out as heavy wedges whose look depended on the machine's
+   fallback chain.
+
+   Cascadia's braille subset carries all 256 patterns at 1200/2048, close
+   enough to the 0.6em cell that spinner frames stay on the grid. Noto
+   Sans Symbols 2 holds the triangles, star spinners and geometric shapes
+   (several wider than one cell, but they are always drawn standalone).
+   Noto Sans Symbols fills the tool-output gutter mark U+23BF. Noto Sans
+   Symbols 2 ships a single 400 weight; a bold span over those glyphs is
+   synthesized from that face. */
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('@fontsource/cascadia-code/files/cascadia-code-braille-400-normal.woff2') format('woff2');
+  unicode-range: U+2800-28FF;
+}
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('@fontsource/cascadia-code/files/cascadia-code-braille-500-normal.woff2') format('woff2');
+  unicode-range: U+2800-28FF;
+}
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url('@fontsource/cascadia-code/files/cascadia-code-braille-600-normal.woff2') format('woff2');
+  unicode-range: U+2800-28FF;
+}
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url('@fontsource/cascadia-code/files/cascadia-code-braille-700-normal.woff2') format('woff2');
+  unicode-range: U+2800-28FF;
+}
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('@fontsource/noto-sans-symbols-2/files/noto-sans-symbols-2-symbols-400-normal.woff2') format('woff2');
+  unicode-range: U+23F4-23FA, U+25A0-25FF, U+2713-273D, U+276C-2771;
+}
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('@fontsource/noto-sans-symbols/files/noto-sans-symbols-symbols-400-normal.woff2') format('woff2');
+  unicode-range: U+23B8-23BF;
+}
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url('@fontsource/noto-sans-symbols/files/noto-sans-symbols-symbols-700-normal.woff2') format('woff2');
+  unicode-range: U+23B8-23BF;
+}
+
 /* Kite Sans SC (bundled Noto Sans SC) — the shipped CJK fallback under a
    private family name (no shadowing of a system install). Only the
    "chinese-simplified" subset is shipped: it covers the whole CJK block in

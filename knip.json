@@ -9,8 +9,11 @@
   "ignoreBinaries": ["rustup"],
   "ignoreDependencies": [
     "@fontsource-variable/inter",
+    "@fontsource/cascadia-code",
     "@fontsource/fira-code",
     "@fontsource/jetbrains-mono",
-    "@fontsource/noto-sans-sc"
+    "@fontsource/noto-sans-sc",
+    "@fontsource/noto-sans-symbols",
+    "@fontsource/noto-sans-symbols-2"
   ]
 }
