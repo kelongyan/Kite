@@ -76,6 +76,12 @@ CASES = {
     "combining-after-cub": ["Abc\x1b[D\u0301Z"],
     "combining-after-gap": ["Ae\x1b[6G\u0301Z"],
     "warning-sgr-at-margin": ["." * 11 + "\u26a0\x1b[0m\ufe0fZ"],
+    # Agent CLIs draw these in their pinned footer/prompt frames (Claude Code,
+    # Codex, opencode): the two triangles lead the bypass hint, the angled
+    # bracket is the prompt caret, and the round-corner pair frames a box.
+    "agent-hint": ["\u23f5\u23f5byZ"],
+    "agent-prompt": ["\u276fZ"],
+    "box-frame": ["\u256d\u2500\u256e\u2570\u256fZ"],
 }
 
 
