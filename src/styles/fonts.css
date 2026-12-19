@@ -209,6 +209,49 @@
   unicode-range: U+23B8-23BF;
 }
 
+/* Kite Mono Symbols, Nerd Font set (bundled JetBrains Mono Nerd Font 3.4.0
+   Private Use Area subset). Agent TUIs such as pi-open-tui draw their footer
+   icons (branch, folder, runtime, context, model, thinking) and git/runtime
+   markers with Nerd Font PUA codepoints. JetBrains Mono and the symbol sets
+   above carry no PUA glyphs, so without this face the icons fall through to
+   a system monospace that has no Nerd Font installed and render as tofu.
+   The subset keeps every PUA glyph at the same 0.6em advance as Kite Mono,
+   so icons stay on the cell grid. Every preference weight maps to the same
+   single woff2 so document.fonts.load() matches the face at 400-700 and the
+   loader settles it before the terminal measures its first cell. */
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('../assets/fonts/kite-mono-nerd-symbols-400-normal.woff2') format('woff2');
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('../assets/fonts/kite-mono-nerd-symbols-400-normal.woff2') format('woff2');
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url('../assets/fonts/kite-mono-nerd-symbols-400-normal.woff2') format('woff2');
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}
+@font-face {
+  font-family: 'Kite Mono Symbols';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url('../assets/fonts/kite-mono-nerd-symbols-400-normal.woff2') format('woff2');
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}
+
 /* Kite Sans SC (bundled Noto Sans SC) — the shipped CJK fallback under a
    private family name (no shadowing of a system install). Only the
    "chinese-simplified" subset is shipped: it covers the whole CJK block in

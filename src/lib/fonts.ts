@@ -16,14 +16,15 @@ export const DEFAULT_CJK_FONT_FAMILY = "Kite Sans SC";
 const DEFAULT_MONO_SYMBOLS_FAMILY = "Kite Mono Symbols";
 
 // The symbol faces are range-restricted (the Fira box-drawing range,
-// Cascadia braille, and the Noto agent-symbol ranges), so they do not match
-// the probe text document.fonts.load() uses by default (a space). Without a
-// character inside a range the call resolves with an empty match list and
-// that file is never fetched, leaving the face unloaded until Blink happens
-// to need it — that late swap lands the glyphs on the system fallback for a
-// frame and mismeasures the grid. One probe string with a character from
-// every range settles the whole family in a single call.
-const MONO_SYMBOLS_PROBE = "\u2500\u280b\u23f5\u23bf";
+// Cascadia braille, the Noto agent-symbol ranges, and the Nerd Font BMP /
+// supplementary PUA ranges), so they do not match the probe text
+// document.fonts.load() uses by default (a space). Without a character inside
+// a range the call resolves with an empty match list and that file is never
+// fetched, leaving the face unloaded until Blink happens to need it — that
+// late swap lands the glyphs on the system fallback for a frame and
+// mismeasures the grid. One probe string with a character from every range
+// settles the whole family in a single call.
+const MONO_SYMBOLS_PROBE = "\u2500\u280b\u23f5\u23bf\ue718\u{f04c5}";
 
 const CJK_FONT_CANDIDATES = [
   "Kite Sans SC",
