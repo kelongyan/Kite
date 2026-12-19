@@ -13,8 +13,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 
+// Gitee lists releases oldest-first by default, so the newest ones would fall
+// off a later page once the repo has enough releases. Ask for the newest page.
 const GITEE_RELEASES_API: &str =
-    "https://gitee.com/api/v5/repos/yankelong/Kite/releases?per_page=20";
+    "https://gitee.com/api/v5/repos/yankelong/Kite/releases?per_page=100&direction=desc";
 const GITEE_RELEASES_BASE: &str = "https://gitee.com/yankelong/Kite/releases/tag";
 const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/kelongyan/Kite/releases/latest";
 const GITHUB_RELEASES_BASE: &str = "https://github.com/kelongyan/Kite/releases/tag";
@@ -752,7 +754,7 @@ mod tests {
     use super::{
         checksum_from_text, download_installer, is_allowed_download_url, is_newer_version,
         normalize_expected_sha, parse_gitee_releases, parse_version, select_update, DownloadResult,
-        ReleaseAsset, ReleaseHit, UpdateDownloadState,
+        ReleaseAsset, ReleaseHit, UpdateDownloadState, GITEE_RELEASES_API,
     };
     use serde_json::json;
     use sha2::{Digest, Sha256};
@@ -911,6 +913,12 @@ mod tests {
             failure.err().as_deref(),
             Some("Gitee unavailable; GitHub unavailable")
         );
+    }
+
+    #[test]
+    fn gitee_query_page_holds_the_newest_releases() {
+        assert!(GITEE_RELEASES_API.contains("direction=desc"));
+        assert!(GITEE_RELEASES_API.contains("per_page=100"));
     }
 
     #[test]

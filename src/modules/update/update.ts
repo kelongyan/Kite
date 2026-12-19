@@ -65,12 +65,16 @@ export async function downloadUpdate(
   signal.addEventListener("abort", cancel, { once: true });
 
   try {
-    return await invoke<UpdateDownloadResult>("download_update_file", {
+    const result = await invoke<UpdateDownloadResult>("download_update_file", {
       requestId,
       url,
       expectedSha256,
       onProgress: channel,
     });
+    // An abort can race a download that already finished; the cancel must win
+    // so a closed or cancelled dialog never reports the file as ready.
+    if (signal.aborted) return { status: "cancelled" };
+    return result;
   } catch (error) {
     if (signal.aborted) return { status: "cancelled" };
     throw error;
