@@ -12,7 +12,6 @@ import {
   CheckmarkCircle02Icon,
   CloudDownloadIcon,
   GithubIcon,
-  SecurityCheckIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { getName, getVersion } from "@tauri-apps/api/app";
@@ -129,109 +128,58 @@ export function AboutSection() {
         </h2>
         <div
           className={cn(
-            "rounded-xl border p-4 transition-colors duration-[var(--dur-fast)] ease-[var(--ease-soft)]",
+            "flex items-center gap-3 rounded-xl border px-4 py-3 transition-colors duration-[var(--dur-fast)] ease-[var(--ease-soft)]",
             available
               ? "border-primary/30 bg-primary/[0.03]"
               : "border-border/60 bg-card/60",
           )}
         >
-          <div className="flex items-start gap-3">
-            <div
-              className={cn(
-                "flex size-9 shrink-0 items-center justify-center rounded-lg",
-                available
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-secondary text-secondary-foreground",
-              )}
-            >
-              <HugeiconsIcon
-                icon={CloudDownloadIcon}
-                size={17}
-                strokeWidth={1.75}
-              />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[13px] font-semibold">
-                  {available
-                    ? updateMessages.available(update.info.latest ?? "")
-                    : updateMessages.cardTitle}
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-secondary-foreground">
-                  <span className="size-1.5 rounded-full bg-[var(--ok)]" />
-                  {updateInfo
-                    ? updateInfo.source === "gitee"
-                      ? updateMessages.dialog.gitee
-                      : updateMessages.dialog.github
-                    : updateMessages.giteePriority}
-                </span>
-              </div>
-              <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                {updateMessages.description}
-              </p>
-            </div>
-            <Button
-              variant={available ? "default" : "outline"}
-              size="sm"
-              disabled={checking}
-              onClick={() => {
-                if (available) {
-                  setDialogOpen(true);
-                } else {
-                  void handleCheckForUpdate();
-                }
-              }}
-            >
-              {checking
-                ? updateMessages.checking
-                : available
-                  ? updateMessages.view
-                  : update.phase === "failed"
-                    ? updateMessages.retry
-                    : updateMessages.check}
-            </Button>
-          </div>
-
           <div
-            aria-live="polite"
             className={cn(
-              "mt-3 flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px]",
-              update.phase === "failed"
-                ? "text-destructive"
-                : "text-muted-foreground",
+              "flex size-9 shrink-0 items-center justify-center rounded-lg",
+              available
+                ? "bg-primary text-primary-foreground"
+                : "bg-secondary text-secondary-foreground",
             )}
           >
-            {update.phase === "idle" && (
-              <>
-                <HugeiconsIcon
-                  icon={SecurityCheckIcon}
-                  size={13}
-                  strokeWidth={1.75}
-                />
-                {updateMessages.idleStatus}
-              </>
-            )}
+            <HugeiconsIcon
+              icon={CloudDownloadIcon}
+              size={17}
+              strokeWidth={1.75}
+            />
+          </div>
+          <div className="min-w-0 flex-1" aria-live="polite">
+            <div className="truncate text-[13px] font-semibold">
+              {available
+                ? updateMessages.available(update.info.latest ?? "")
+                : updateMessages.cardTitle}
+            </div>
             {update.phase === "upToDate" && (
-              <>
+              <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
                 <HugeiconsIcon
                   icon={CheckmarkCircle02Icon}
-                  size={13}
+                  size={12}
                   strokeWidth={1.75}
-                  className="text-[var(--ok)]"
+                  className="shrink-0 text-[var(--ok)]"
                 />
                 {updateMessages.upToDate}
-              </>
+              </div>
             )}
-            {update.phase === "checking" && updateMessages.checking}
+            {updateInfo && (!updateInfo.download_url || !updateInfo.sha256) && (
+              <div className="mt-0.5 text-[11.5px] text-muted-foreground">
+                {updateMessages.dialog.noInstallerDetail}
+              </div>
+            )}
             {update.phase === "failed" && (
-              <>
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-destructive">
                 <HugeiconsIcon
                   icon={AlertCircleIcon}
-                  size={13}
+                  size={12}
                   strokeWidth={1.75}
+                  className="shrink-0"
                 />
-                {updateMessages.failed}
-                <details className="ml-0.5 min-w-0">
+                <span className="shrink-0">{updateMessages.failed}</span>
+                <details className="min-w-0">
                   <summary className="cursor-pointer select-none underline-offset-2 hover:underline">
                     {updateMessages.errorDetails}
                   </summary>
@@ -239,16 +187,29 @@ export function AboutSection() {
                     {update.message}
                   </p>
                 </details>
-              </>
-            )}
-            {update.phase === "available" && (
-              <span className="font-mono text-[10.5px]">
-                {update.info.sha256
-                  ? `SHA256 · ${update.info.sha256.slice(0, 8)}`
-                  : updateMessages.dialog.noInstallerDetail}
-              </span>
+              </div>
             )}
           </div>
+          <Button
+            variant={available ? "default" : "outline"}
+            size="sm"
+            disabled={checking}
+            onClick={() => {
+              if (available) {
+                setDialogOpen(true);
+              } else {
+                void handleCheckForUpdate();
+              }
+            }}
+          >
+            {checking
+              ? updateMessages.checking
+              : available
+                ? updateMessages.view
+                : update.phase === "failed"
+                  ? updateMessages.retry
+                  : updateMessages.check}
+          </Button>
         </div>
       </section>
 
