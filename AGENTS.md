@@ -198,7 +198,7 @@ Windows 系统 ConPTY 和已验证的 OpenConsole 后端使用不同的 xterm �
 - 自带字体使用独立族名 `Kite Mono` / `Kite Sans SC` / `Kite Mono Symbols`，避免 `@font-face` 遮蔽系统同名族。
 - WebView2 的 `local()` 不能可靠匹配系统字体，不要恢复此类探测。
 - 系统字体由 Rust `list_fonts` 枚举。字体显示名不一定是 CSS family name。
-- 自带符号面必须覆盖 TUI 与 agent CLI 的固定字形集合：U+2500-259F 制表符和块元素、U+2800-28FF Braille 转轮、U+23B8-23BF（含工具输出沟 `⎿`）、U+23F4-23FA（含 `⏵`/`⏺`）、U+25A0-25FF、U+2713-273D（spinner 星形）、U+276C-2771（含提示符 `❯`）。`Kite Mono Symbols` 由 Fira Code symbols2、Cascadia Code braille、Noto Sans Symbols、Noto Sans Symbols 2 四个来源的分段 `@font-face` 组成，改动范围前先跑 `src/lib/fonts.test.ts` 的覆盖契约测试。
+- 自带符号面必须覆盖 TUI 与 agent CLI 的固定字形集合：U+2500-259F 制表符和块元素、U+2800-28FF Braille 转轮、U+23B8-23BF（含工具输出沟 `⎿`）、U+23F4-23FA（含 `⏵`/`⏺`）、U+25A0-25FF、U+2713-273D（spinner 星形）、U+276C-2771（含提示符 `❯`），以及 Nerd Font PUA 图标 U+E000-F8FF、U+F0000-FFFFD（pi-open-tui 底栏图标与运行时符号）。`Kite Mono Symbols` 由 Fira Code symbols2、Cascadia Code braille、Noto Sans Symbols、Noto Sans Symbols 2 和 `src/assets/fonts/kite-mono-nerd-symbols-400-normal.woff2`（JetBrains Mono Nerd Font 3.4.0 的 PUA 子集）分段 `@font-face` 组成，改动范围前先跑 `src/lib/fonts.test.ts` 的覆盖契约测试。
 - 带 `unicode-range` 的 `document.fonts.load()` 必须传入落在该 range 内的探测字符。
 
 动效 token 位于 `src/styles/globals.css`：

@@ -269,14 +269,15 @@ describe("ensureMonoFontsLoaded weight handling", () => {
     // are range-restricted and do not cover U+0020, so the default probe
     // matches nothing and the files are never fetched. The probe string
     // carries one character from every declared range (Fira box drawing,
-    // Cascadia braille, Noto Symbols 2, Noto Symbols) so a single call
-    // settles all of them.
+    // Cascadia braille, Noto Symbols 2, Noto Symbols, Nerd Font BMP PUA and
+    // Nerd Font supplementary PUA) so a single call settles all of them.
     const { probes } = stubFontLoader();
     const { ensureMonoFontsLoaded } = await import("./fonts");
     await ensureMonoFontsLoaded("400");
-    const symbolIndex = probes.indexOf("\u2500\u280b\u23f5\u23bf");
+    const symbolProbe = "\u2500\u280b\u23f5\u23bf\ue718\u{f04c5}";
+    const symbolIndex = probes.indexOf(symbolProbe);
     expect(symbolIndex).toBeGreaterThanOrEqual(0);
-    expect(probes.filter((text) => text === "\u2500\u280b\u23f5\u23bf").length).toBe(2);
+    expect(probes.filter((text) => text === symbolProbe).length).toBe(2);
   });
 
   it("maps bold to 700 and normal to 400", async () => {
@@ -294,13 +295,30 @@ describe("bundled symbol coverage contract", () => {
   // Glyphs the primary agent CLIs (Claude Code, Codex, opencode) draw into
   // their pinned frames: box drawing and blocks, braille spinners, the
   // bypass triangles, the tool gutter mark, star spinners, geometric
-  // bullets, and the prompt angle bracket. Every one must be declared
-  // inside a bundled "Kite Mono Symbols" face, or it silently resolves
-  // against a system font whose advance does not match the terminal cell.
+  // bullets, and the prompt angle bracket. Nerd Font PUA codepoints cover
+  // pi-open-tui footer icons and runtime symbols. Every one must be
+  // declared inside a bundled "Kite Mono Symbols" face, or it silently
+  // resolves against a system font whose advance does not match the
+  // terminal cell.
   const REQUIRED_GLYPHS = [
     0x2500, 0x256d, 0x2588, 0x2594, 0x23b8, 0x23bf, 0x23f5, 0x23fa,
     0x2722, 0x2733, 0x2736, 0x273b, 0x273d, 0x276f, 0x25b6, 0x25c8,
     0x25cf, 0x2800, 0x280b, 0x28ff,
+    // pi-open-tui Nerd Font footer icons: folder, server, tag, git branch,
+    // clock, check, reorder, code, lightbulb, upload, download, database,
+    // cost, speed (plane 15), hourglass, warning, plug.
+    0xf07c, 0xf233, 0xf02b, 0xf418, 0xf017, 0xf00c, 0xf0c9, 0xf121,
+    0xf0eb, 0xf093, 0xf019, 0xf1c0, 0xf155, 0xf04c5, 0xf252, 0xf071,
+    0xf1e6,
+    // pi-open-tui runtime icons: nodejs, rust, go, python, ruby, java,
+    // cpp, c, swift, kotlin, deno, bun, php, haskell, julia, lua, elixir,
+    // erlang, gleam, crystal, dart, nim, zig, ocaml, clojure, scala, perl,
+    // r, elm, haxe, vagrant, terraform, and the generic terminal fallback.
+    0xe718, 0xe7a8, 0xe626, 0xe73c, 0xe739, 0xe256, 0xe61d, 0xe61e,
+    0xe755, 0xe634, 0xe7fb, 0xe76f, 0xe73d, 0xe777, 0xe624, 0xe620,
+    0xe62b, 0xe7b1, 0xe6b4, 0xe62f, 0xe7c0, 0xe677, 0xe6a9, 0xe67a,
+    0xe76a, 0xe747, 0xe769, 0xe68a, 0xe62c, 0xe7b7, 0xe21a, 0xe1a5,
+    0xf120,
   ];
 
   const cssPath = resolve(
@@ -337,16 +355,14 @@ describe("bundled symbol coverage contract", () => {
     }
   });
 
-  it("references bundled fontsource files that exist on disk", () => {
+  it("references bundled font files that exist on disk", () => {
     expect(symbolFaces.length).toBeGreaterThan(0);
     for (const block of symbolFaces) {
       const source = block.match(/url\('([^']+)'\)/)?.[1];
       expect(source, "symbol face without a url() source").toBeTruthy();
-      const filePath = resolve(
-        dirname(cssPath),
-        "../../node_modules",
-        source ?? "",
-      );
+      const filePath = source?.startsWith(".")
+        ? resolve(dirname(cssPath), source)
+        : resolve(dirname(cssPath), "../../node_modules", source ?? "");
       expect(existsSync(filePath), `${source} is missing`).toBe(true);
     }
   });
