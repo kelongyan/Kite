@@ -116,7 +116,7 @@ foreach ($asset in $Assets) {
 }
 
 Write-Host "[release] Find or create $Tag..." -ForegroundColor Cyan
-$releaseList = & $curl -sS --max-time 60 "$api/releases?access_token=$Token&per_page=100" |
+$releaseList = & $curl -sS --max-time 60 "$api/releases?access_token=$Token&per_page=100&direction=desc" |
   ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) {
   throw "Failed to query Gitee releases."
