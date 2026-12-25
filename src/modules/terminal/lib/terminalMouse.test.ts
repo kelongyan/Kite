@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { describe, expect, it, vi } from "vitest";
 import type { PtyInput } from "./ptyInput";
 import {
+  bindRightClickSuppression,
   bindTerminalMouseInput,
   serializeTerminalMouseEncoding,
   terminalMouseEncoding,
@@ -119,6 +120,55 @@ function mouseTerminal(
   };
   return { term, options, wheel, binary: (data: string) => onBinary?.(data) };
 }
+
+describe("right-click suppression", () => {
+  function fakeHost() {
+    let listener: ((event: MouseEvent) => void) | null = null;
+    const host = {
+      addEventListener: vi.fn(
+        (_type: string, fn: (event: MouseEvent) => void) => {
+          listener = fn;
+        },
+      ),
+      removeEventListener: vi.fn(() => {
+        listener = null;
+      }),
+    } as unknown as HTMLElement;
+    return {
+      host,
+      dispatch(button: number) {
+        const event = {
+          button,
+          stopPropagation: vi.fn(),
+        } as unknown as MouseEvent;
+        listener?.(event);
+        return event;
+      },
+    };
+  }
+
+  it("blocks right-button presses only while right-click paste is on", () => {
+    let enabled = true;
+    const { host, dispatch } = fakeHost();
+    const dispose = bindRightClickSuppression(host, () => enabled);
+    expect(dispatch(2).stopPropagation).toHaveBeenCalled();
+    expect(dispatch(0).stopPropagation).not.toHaveBeenCalled();
+    enabled = false;
+    expect(dispatch(2).stopPropagation).not.toHaveBeenCalled();
+    dispose();
+    expect(host.addEventListener).toHaveBeenCalledWith(
+      "mousedown",
+      expect.any(Function),
+      true,
+    );
+    expect(host.removeEventListener).toHaveBeenCalledWith(
+      "mousedown",
+      expect.any(Function),
+      true,
+    );
+    expect(dispatch(2).stopPropagation).not.toHaveBeenCalled();
+  });
+});
 
 describe("terminal mouse input binding", () => {
   it("forwards small SGR wheel events using the screen geometry without private render dimensions", () => {

@@ -1,6 +1,6 @@
 # AGENTS.md - Kite
 
-> 最后核对：2026-12-19。当前开发版本：`2.0.6`。
+> 最后核对：2026-12-24。当前开发版本：`2.0.6`。
 >
 > 本文件维护 Kite 的架构、关键不变量和验证要求。执行提交、推送、构建或发布前再读 `RULE.md`。代码和测试是行为的最终事实来源。
 
@@ -178,6 +178,7 @@ React 19 Strict Mode 会双挂载 effect。终端 session 记录在模块级 `Ma
 - dormant ring 溢出提示不能带 `ESC c`，否则会把已准备重放的快照清掉。
 - 鼠标跟踪模式之外的 SGR / SGR_PIXELS 编码由 `terminalMouse.ts` 随快照保存。
 - `onBinary` 鼠标报告按原始字节发送，不能再做 UTF-8 编码。
+- 开启右键直接粘贴时，右键按下不能转发给启用鼠标上报的应用：粘贴由终端负责，同一个右键再让 TUI 收到鼠标事件会重复插入。
 - 未启用滚轮跟踪的 alternate screen 将滚轮映射到 PageUp/PageDown，避免 TUI 把方向键当输入历史。
 - `VITE_KITE_WHEEL_DEBUG=true` 只允许记录鼠标元信息，禁止记录键盘和粘贴内容。
 

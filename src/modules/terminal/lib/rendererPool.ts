@@ -65,6 +65,7 @@ import {
   writeTerminalClipboard,
 } from "./terminalClipboard";
 import {
+  bindRightClickSuppression,
   bindTerminalMouseInput,
   serializeTerminalMouseEncoding,
   terminalMouseEncoding,
@@ -713,6 +714,10 @@ function createSlot(): Slot {
       const leafId = slot.currentLeafId;
       if (leafId !== null) notifyLeafSearchResults(leafId, event);
     }).dispose,
+    bindRightClickSuppression(
+      host,
+      () => usePreferencesStore.getState().terminalRightClickPaste,
+    ),
     () => host.removeEventListener("pointerdown", onPointerDown, true),
     () => {
       if (copyOnSelectTimer !== null) {

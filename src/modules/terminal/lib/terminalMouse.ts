@@ -26,6 +26,21 @@ export function serializeTerminalMouseEncoding(term: Terminal): string {
   }
 }
 
+// Right-click paste is owned by the terminal, so an app with mouse reporting
+// must not also receive the right-button press. Capture on the host runs
+// before xterm's own mousedown listener on the terminal element.
+export function bindRightClickSuppression(
+  host: HTMLElement,
+  shouldSuppress: () => boolean,
+): () => void {
+  const onMouseDown = (event: MouseEvent) => {
+    if (event.button !== 2 || !shouldSuppress()) return;
+    event.stopPropagation();
+  };
+  host.addEventListener("mousedown", onMouseDown, true);
+  return () => host.removeEventListener("mousedown", onMouseDown, true);
+}
+
 export function bindTerminalMouseInput(
   term: Terminal,
   sendInput: (data: PtyInput) => boolean,
